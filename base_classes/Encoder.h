@@ -20,17 +20,27 @@
 
 class Encoder {
 public:
+    enum CalibrateStatus {
+        NotStarted = 0,
+        InProgress = 1,
+        Success = 2,
+        Failed = 3
+    };
+
     virtual ~Encoder() = default;
     // user should define constructor self, just to assign the member variables. it should decouple from the hardware
 
     bool initialized = false; // true if the driver is initialized
     bool enabled = false;     // true if the driver is enabled
-    float resolution;         // encoder resolution, unit: rad
+    float resolution{};         // encoder resolution, unit: rad
 
     virtual void init() = 0;    // initialize the driver
     virtual void enable() = 0;  // enable the driver
     virtual void disable() = 0; // disable the driver
     virtual float get_angle() =0;
+    virtual void start_calibrate() = 0;
+    virtual void stop_calibrate() = 0;
+    virtual CalibrateStatus calibrate_status() = 0;
 
     // user should declare hardware specific parameters self
 };

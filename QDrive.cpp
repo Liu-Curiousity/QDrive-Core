@@ -4,7 +4,7 @@
  * @details
  * @author      Liu-Curiousity (2675794963@qq.com)
  * @date        2026-8-29
- * @version     V5.3.7
+ * @version     V5.4.0
  * @note        此库为中间层库,与硬件完全解耦
  * @warning
  * @par         历史版本:
@@ -32,6 +32,7 @@
  *		        V5.3.5修改于2026-7-24,修复5.3.4引入的失能后不运行load_ctrl()导致控制失效的问题
  *		        V5.3.6修改于2026-8-11,SPWM改SVPWM
  *		        V5.3.7修改于2026-8-29,切换模式复位PID
+ *		        V5.4.0修改于2026-8-29,添加编码器自校准
  * @copyright   (c) 2026 QDrive
  */
 
@@ -258,8 +259,30 @@ auto QDrive::calibrate() -> CalibrationStatus {
     else
         zero_electric_angle += bldc_encoder.resolution - remainder;
 
-    calibrated = true;
+    /*5.准编码器自校准*/
+    bldc_encoder.disable();
+    bldc_encoder.start_calibrate();
+    Encoder::CalibrateStatus encoder_calibrate_status{};
+    for (uint32_t ramp = 1, i = 0; i < 25 * pole_pairs * 3000; i += ramp) {
+        const float angle = i % 3000 / 3000.0f * 2 * numbers::pi_v<float>;
+        SetPhaseVoltage(voltage_align * 0.8f, 0, angle);
+        encoder_calibrate_status = bldc_encoder.calibrate_status();
+        if (encoder_calibrate_status != Encoder::CalibrateStatus::InProgress) {
+            ramp--;
+            if (ramp == 0) break;
+        } else if (ramp < 200) {
+            ramp++;
+        }
+        QDRIVE_DELAY_MS(1);
+    }
+    bldc_driver.set_duty(0, 0, 0);
+    bldc_encoder.stop_calibrate();
+    bldc_encoder.enable(); // 重启编码器
     QDRIVE_DELAY_MS(10);
+
+    if (encoder_calibrate_status != Encoder::Success)
+        return CalibrationStatus::EncoderError;
+    calibrated = true;
     return CalibrationStatus::Success;
 }
 
