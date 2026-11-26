@@ -3,8 +3,8 @@
  * @brief       QDrive FOC驱动库
  * @details
  * @author      Liu-Curiousity (2675794963@qq.com)
- * @date        2026-8-29
- * @version     V5.3.6
+ * @date        2026-11-26
+ * @version     V5.4.1
  * @note        此库为中间层库,与硬件完全解耦
  * @warning
  * @par         历史版本:
@@ -32,6 +32,8 @@
  *		        V5.3.5修改于2026-7-24,修复5.3.4引入的失能后不运行load_ctrl()导致控制失效的问题
  *		        V5.3.6修改于2026-8-11,SPWM改SVPWM
  *		        V5.3.7修改于2026-8-29,切换模式复位PID
+ *		        V5.4.0修改于2026-8-29,添加编码器自校准
+ *		        V5.4.1修改于2026-11-26,修改速度单位为rad/s,细化校准条件
  * @copyright   (c) 2026 QDrive
  */
 
@@ -106,7 +108,7 @@ public:
     }
 
     [[nodiscard]] CtrlType getCtrlType() const { return ctrl_type; } // 获取控制模式
-    [[nodiscard]] float getSpeed() const { return Speed; }           // 获取电机转速,单位rpm
+    [[nodiscard]] float getSpeed() const { return Speed; }           // 获取电机转速,单位rad/s
     [[nodiscard]] float getAngle() const { return Angle; }           // 获取电机角度,单位rad
     [[nodiscard]] float getCurrent() const { return Iq; }            // 获取Q轴电流,单位A
     [[nodiscard]] float getVoltage() const { return Voltage; }       // 获取母线电压,单位V
@@ -191,7 +193,7 @@ private:
     float Angle{0};           // 当前电机角度,单位rad
     float PreviousAngle{0};   // 上一次电机角度(速度环、角度环更新中),单位rad
     float ElectricalAngle{0}; // 当前电机电角度,单位rad
-    float Speed{0};           // 电机转速,单位rpm
+    float Speed{0};           // 电机转速,单位rad/s
 
     float Uu{0}; //U相电压
     float Uv{0}; //V相电压

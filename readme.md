@@ -3,7 +3,7 @@
 ## FOC类接口
 
 - CtrlType: 控制类型
-- speed(): 获取电机转速,单位rpm
+- getSpeed(): 获取电机转速,单位rad/s
 - angle(): 获取电机角度,单位rad
 - current(): 获取Q轴电流,单位A
 - voltage(): 获取母线电压,单位V

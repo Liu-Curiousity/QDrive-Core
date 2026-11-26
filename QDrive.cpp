@@ -3,8 +3,8 @@
  * @brief       QDrive FOC驱动库
  * @details
  * @author      Liu-Curiousity (2675794963@qq.com)
- * @date        2026-8-29
- * @version     V5.4.0
+ * @date        2026-11-26
+ * @version     V5.4.1
  * @note        此库为中间层库,与硬件完全解耦
  * @warning
  * @par         历史版本:
@@ -33,6 +33,7 @@
  *		        V5.3.6修改于2026-8-11,SPWM改SVPWM
  *		        V5.3.7修改于2026-8-29,切换模式复位PID
  *		        V5.4.0修改于2026-8-29,添加编码器自校准
+ *		        V5.4.1修改于2026-11-26,修改速度单位为rad/s,细化校准条件
  * @copyright   (c) 2026 QDrive
  */
 
@@ -124,12 +125,15 @@ auto QDrive::calibrate() -> CalibrationStatus {
     bldc_driver.set_duty(0, 0, 0);
     float phase_duty = 0;
     constexpr float MAX_DUTY = 0.8f;
+    constexpr float MAX_ABS_CURRENT = 1.5f;
     constexpr float TARGET_CURRENT_RATIO = 0.9f;
     float phase_resistance_u{0}, phase_resistance_v{0}, phase_resistance_w{0};
     // W相测试
     do {
         // 升压直到达到目标电流或达到最大占空比
-        for (phase_duty = 0; phase_duty < MAX_DUTY && current_sensor.iw < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO;) {
+        for (phase_duty = 0; phase_duty < MAX_DUTY &&
+                             current_sensor.iw < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO &&
+                             current_sensor.iw < MAX_ABS_CURRENT;) {
             phase_duty += 0.001f;
             bldc_driver.set_duty(0, 0, phase_duty);
             QDRIVE_DELAY_MS(1);
@@ -147,7 +151,9 @@ auto QDrive::calibrate() -> CalibrationStatus {
     // V相测试
     do {
         // 升压直到达到目标电流或达到最大占空比
-        for (phase_duty = 0; phase_duty < MAX_DUTY && current_sensor.iv < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO;) {
+        for (phase_duty = 0; phase_duty < MAX_DUTY &&
+                             current_sensor.iv < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO &&
+                             current_sensor.iv < MAX_ABS_CURRENT;) {
             phase_duty += 0.001f;
             bldc_driver.set_duty(0, phase_duty, 0);
             QDRIVE_DELAY_MS(1);
@@ -165,7 +171,9 @@ auto QDrive::calibrate() -> CalibrationStatus {
     // U相测试
     do {
         // 升压直到达到目标电流或达到最大占空比
-        for (phase_duty = 0; phase_duty < MAX_DUTY && current_sensor.iu < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO;) {
+        for (phase_duty = 0; phase_duty < MAX_DUTY &&
+                             current_sensor.iu < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO &&
+                             current_sensor.iu < MAX_ABS_CURRENT;) {
             phase_duty += 0.001f;
             bldc_driver.set_duty(phase_duty, 0, 0);
             QDRIVE_DELAY_MS(1);
@@ -333,9 +341,9 @@ auto QDrive::anticogging_calibrate() -> CalibrationStatus {
     for (int i = 0; i < map_len + 30; ++i) {
         index = (index + 1) % map_len;
         Ctrl({CtrlType::AngleCtrl, numbers::pi_v<float> * 2 * index / map_len});
-        float speed_ = 0.3;
+        float speed_ = 0.03f;
         while (abs(angle_ - numbers::pi_v<float> * 2 * index / map_len) > numbers::pi_v<float> * 2 / map_len / 10 ||
-               abs(speed_) > 0.08) {
+               abs(speed_) > 0.008f) {
             // 0度2pi度溢出补偿
             float tmp = Angle;
             if (numbers::pi_v<float> * 2 * index / map_len > 6.2 && tmp < 0.1) tmp += numbers::pi_v<float> * 2;
@@ -383,8 +391,6 @@ void QDrive::UpdateCurrent(const float iu, const float iv, const float iw) {
     Id = CurrentDFilter(Ib * sin_angle + Ia * cos_angle);
 }
 
-float U0;
-
 /**
  * @brief FOC控制函数
  * @param ud 法向力矩,必须在0~1之间!
@@ -421,7 +427,7 @@ void QDrive::SetPhaseVoltage(float ud, float uq, const float electrical_angle) {
     float Uw_ = -Uu_ - Uv_;
 
     /**4.SPWM转SVPWM(三角波注入法)**/
-    U0 = (max({Uu_, Uv_, Uw_}) + min({Uu_, Uv_, Uw_})) * 0.5f;
+    const float U0 = (max({Uu_, Uv_, Uw_}) + min({Uu_, Uv_, Uw_})) * 0.5f;
     Uu = (Uu_ - U0) * numbers::inv_sqrt3_v<float> * 2 + 0.5f;
     Uv = (Uv_ - U0) * numbers::inv_sqrt3_v<float> * 2 + 0.5f;
     Uw = (Uw_ - U0) * numbers::inv_sqrt3_v<float> * 2 + 0.5f;
@@ -504,7 +510,7 @@ void QDrive::Ctrl_ISR() {
         switch (ctrl_type.type) {
             /**1.角度步进实现的低速控制**/
             case CtrlType::LowSpeedCtrl:
-                PID_Angle.SetTarget(PID_Angle.target + numbers::pi_v<float> * 2 * ctrl_type.value / CtrlFrequency / 60);
+                PID_Angle.SetTarget(PID_Angle.target + ctrl_type.value / CtrlFrequency);
             /**2.角度、角度步进控制**/
             case CtrlType::AngleCtrl:
             case CtrlType::StepAngleCtrl:
@@ -554,8 +560,9 @@ void QDrive::loopCtrl() {
     ElectricalAngle = wrap(Angle * pole_pairs, 0, 2 * numbers::pi_v<float>);
 
     /**3.计算转速**/
-    Speed = SpeedFilter(wrap(Angle - PreviousAngle, -numbers::pi_v<float>, numbers::pi_v<float>)
-                        * 60 * CurrentCtrlFrequency * numbers::inv_pi_v<float> * 0.5f);
+    Speed = SpeedFilter(
+        wrap(Angle - PreviousAngle, -numbers::pi_v<float>, numbers::pi_v<float>) * CurrentCtrlFrequency
+    );
     PreviousAngle = Angle;
 
     static float ud = 0;
