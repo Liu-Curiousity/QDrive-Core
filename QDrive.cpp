@@ -39,7 +39,6 @@
 
 #include <algorithm>
 #include <numbers>
-#include <numeric>
 #include <cmath>
 #include "QDrive.h"
 #include "QDrive_cfg.h"
@@ -152,50 +151,50 @@ auto QDrive::current_calibrate() -> CalibrationStatus {
 
 auto QDrive::resistance_calibrate(float& voltage_align) -> CalibrationStatus {
     constexpr int SAMPLE_COUNT = 100;
+    constexpr float MAX_DUTY = 0.8f;
+    constexpr float TARGET_CURRENT = min(FOC_MAX_CURRENT * 0.9f, 1.5f);
+    const float *currents[]{&current_sensor.iu, &current_sensor.iv, &current_sensor.iw};
+    float resistance_sum = 0;
+    float phase_duty = 0;
 
     bldc_driver.set_duty(0, 0, 0);
-    float phase_duty = 0;
-    constexpr float MAX_DUTY = 0.8f;
-    constexpr float MAX_ABS_CURRENT = 1.5f;
-    constexpr float TARGET_CURRENT_RATIO = 0.9f;
-    float phase_resistance_u{0}, phase_resistance_v{0}, phase_resistance_w{0};
-    const auto measure_phase = [&](const float& current, float& resistance, auto set_duty) {
+    for (int phase = 2; phase >= 0; --phase) {
+        float duty[3]{};
         // 升压直到达到目标电流或达到最大占空比
-        for (phase_duty = 0; phase_duty < MAX_DUTY &&
-                             current < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO &&
-                             current < MAX_ABS_CURRENT;) {
+        for (phase_duty = 0; phase_duty < MAX_DUTY && *currents[phase] < TARGET_CURRENT;) {
             phase_duty += 0.001f;
-            set_duty(phase_duty);
+            duty[phase] = phase_duty;
+            bldc_driver.set_duty(duty[0], duty[1], duty[2]);
             QDRIVE_DELAY_MS(1);
         }
         // 测量相电阻
+        float current_sum = 0;
         for (int i = 0; i < SAMPLE_COUNT; ++i) {
-            resistance += phase_duty * voltage / current / 0.75f / SAMPLE_COUNT;
+            current_sum += *currents[phase];
             QDRIVE_DELAY_MS(1);
         }
-        if (abs(resistance - FOC_PHASE_RESISTANCE) > 3) return false;
-        return true;
-    };
-    if (!measure_phase(current_sensor.iw, phase_resistance_w, [&](float duty) { bldc_driver.set_duty(0, 0, duty); }) ||
-        !measure_phase(current_sensor.iv, phase_resistance_v, [&](float duty) { bldc_driver.set_duty(0, duty, 0); }) ||
-        !measure_phase(current_sensor.iu, phase_resistance_u, [&](float duty) { bldc_driver.set_duty(duty, 0, 0); })) {
-        bldc_driver.set_duty(0, 0, 0);
-        return CalibrationStatus::DriverError; // 驱动器异常
+        const float resistance = phase_duty * voltage * SAMPLE_COUNT / (current_sum * 0.75f);
+        // 检测：相电阻异常(开路 < 0.1Ω 或短路 > 100Ω), 或与理论值相差过大
+        if (!(resistance >= 0.1f && resistance <= 100.0f && abs(resistance - FOC_PHASE_RESISTANCE) <= 3)) {
+            bldc_driver.set_duty(0, 0, 0);
+            return CalibrationStatus::DriverError; // 电机接线异常
+        }
+        resistance_sum += resistance;
     }
-
-    // 检测：相电阻异常（开路 < 0.1Ω 或短路 > 100Ω）
-    if (phase_resistance_u < 0.1f || phase_resistance_u > 100.0f ||
-        phase_resistance_v < 0.1f || phase_resistance_v > 100.0f ||
-        phase_resistance_w < 0.1f || phase_resistance_w > 100.0f) {
-        bldc_driver.set_duty(0, 0, 0);
-        return CalibrationStatus::DriverError; // 电机接线异常
-    }
-    phase_resistance = (phase_resistance_u + phase_resistance_v + phase_resistance_w) / 3;
-
     bldc_driver.set_duty(0, 0, 0);
+    phase_resistance = resistance_sum / 3;
     voltage_align = clamp(phase_duty / 0.75f, -1.0f, 1.0f);
-
     return CalibrationStatus::Success;
+}
+
+float QDrive::average_encoder_angle(const int sample_count, const int sample_delay) {
+    float mean = 0;
+    for (int i = 0; i < sample_count; ++i) {
+        mean += wrap(bldc_encoder.get_angle() - mean) / (i + 1);
+        if (sample_delay)
+            QDRIVE_DELAY_MS(sample_delay);
+    }
+    return mean;
 }
 
 auto QDrive::encoder_direction_calibrate(const float voltage_align) -> CalibrationStatus {
@@ -203,35 +202,21 @@ auto QDrive::encoder_direction_calibrate(const float voltage_align) -> Calibrati
 
     set_phase_voltage(voltage_align * 0.6f, 0, 0);
     QDRIVE_DELAY_MS(SAMPLE_COUNT);
-    // 读取电机角度,100次平均
-    float begin_angle = 0;
-    for (int i = 0; i < SAMPLE_COUNT; ++i) {
-        // TODO:正常编码器读数跨零点时，角度平均仍然错误
-        begin_angle += bldc_encoder.get_angle() / SAMPLE_COUNT;
-    }
+    const float begin_angle = average_encoder_angle(SAMPLE_COUNT);
     // 按q轴正方向硬拖2pi电角度
     for (int i = 0; i < 3 * SAMPLE_COUNT; ++i) {
         const float angle = 2 * numbers::pi_v<float> * i / (3 * SAMPLE_COUNT);
         set_phase_voltage(voltage_align * 0.6f, 0, angle);
         QDRIVE_DELAY_MS(1);
     }
-    // 读取电机角度,SAMPLE_COUNT次平均
-    float end_angle = 0;
-    for (int i = 0; i < SAMPLE_COUNT; ++i) {
-        end_angle += bldc_encoder.get_angle() / SAMPLE_COUNT;
-    }
+    const float end_angle = average_encoder_angle(SAMPLE_COUNT);
     bldc_driver.set_duty(0, 0, 0); // 停止电机
-    if ((end_angle > begin_angle && end_angle < begin_angle + numbers::pi_v<float>) ||
-        end_angle < begin_angle - numbers::pi_v<float>) {
-        encoder_direction = true;
-    } else {
-        encoder_direction = false;
-    }
+    encoder_direction = wrap(end_angle - begin_angle) > 0;
     return CalibrationStatus::Success;
 }
 
 auto QDrive::electric_angle_calibrate(const float voltage_align) -> CalibrationStatus {
-    constexpr int SAMPLE_COUNT = 100;
+    constexpr int SAMPLE_COUNT = 200;
 
     float sum_offset_angle = 0;
     float prev_offset = 0;
@@ -239,19 +224,14 @@ auto QDrive::electric_angle_calibrate(const float voltage_align) -> CalibrationS
 
     for (int i = 0; i < pole_pairs; ++i) {
         // 按q轴正方向硬拖2pi电角度
-        for (int j = 0; j < 2 * SAMPLE_COUNT; ++j) {
-            const float angle = 2 * numbers::pi_v<float> * j / (2 * SAMPLE_COUNT);
+        for (int j = 0; j < SAMPLE_COUNT; ++j) {
+            const float angle = 2 * numbers::pi_v<float> * j / SAMPLE_COUNT;
             set_phase_voltage(voltage_align * 0.6f, 0, angle);
             QDRIVE_DELAY_MS(1);
         }
         set_phase_voltage(voltage_align, 0, 0);
-        // 测量该极对的零点
-        float pole_offset = 0;
-        for (int j = 0; j < 2 * SAMPLE_COUNT; ++j) {
-            pole_offset += (encoder_direction ? 2 * numbers::pi_v<float> - bldc_encoder.get_angle()
-                            : bldc_encoder.get_angle()) / (2 * SAMPLE_COUNT);
-            QDRIVE_DELAY_MS(1);
-        }
+        const float angle = average_encoder_angle(SAMPLE_COUNT, 1);
+        float pole_offset = encoder_direction ? 2 * numbers::pi_v<float> - angle : angle;
         // 检测：每次转动角度正常,没有堵转
         if (i > 0) {
             const float angle_diff = wrap(pole_offset - prev_offset);
@@ -259,17 +239,14 @@ auto QDrive::electric_angle_calibrate(const float voltage_align) -> CalibrationS
                 bldc_driver.set_duty(0, 0, 0);
                 return CalibrationStatus::EncoderError; // 编码器测量不稳定
             }
+            pole_offset = prev_offset + angle_diff;
         }
         prev_offset = pole_offset;
         sum_offset_angle += pole_offset;
     }
     bldc_driver.set_duty(0, 0, 0);
     zero_electric_angle = (sum_offset_angle - numbers::pi_v<float> * (pole_pairs - 1)) / pole_pairs;
-    if (const auto remainder = fmod(zero_electric_angle, bldc_encoder.resolution);
-        remainder < bldc_encoder.resolution / 2)
-        zero_electric_angle -= remainder;
-    else
-        zero_electric_angle += bldc_encoder.resolution - remainder;
+    zero_electric_angle = round(zero_electric_angle / bldc_encoder.resolution) * bldc_encoder.resolution;
 
     return CalibrationStatus::Success;
 }

@@ -136,12 +136,6 @@ protected:
     static float wrap(float value, float min = -std::numbers::pi_v<float>, float max = std::numbers::pi_v<float>);
 
 private:
-    CalibrationStatus current_calibrate();                              // 电流偏置校准
-    CalibrationStatus resistance_calibrate(float& voltage_align);       // 相电阻测量
-    CalibrationStatus encoder_direction_calibrate(float voltage_align); // 编码器方向校准
-    CalibrationStatus electric_angle_calibrate(float voltage_align);    // 电角度零点校准
-    CalibrationStatus encoder_calibrate(float voltage_align);           // 编码器自校准
-
     //PID类
     PID pid_current_q; // Q轴电流PID
     PID pid_current_d; // D轴电流PID
@@ -178,6 +172,14 @@ private:
 
     void update_current(float iu, float iv, float iw);
     void set_phase_voltage(float ud, float uq, float electrical_angle);
+
+    float average_encoder_angle(int sample_count, int sample_delay = 0);
+
+    CalibrationStatus current_calibrate();                              // 电流偏置校准
+    CalibrationStatus resistance_calibrate(float& voltage_align);       // 相电阻测量
+    CalibrationStatus encoder_direction_calibrate(float voltage_align); // 编码器方向校准
+    CalibrationStatus electric_angle_calibrate(float voltage_align);    // 电角度零点校准
+    CalibrationStatus encoder_calibrate(float voltage_align);           // 编码器自校准
 };
 
 #endif //FOC_H
