@@ -93,6 +93,7 @@ void QDrive::disable() {
     //2.关闭编码器
     if (bldc_encoder.enabled)
         bldc_encoder.disable();
+    previous_angle = NAN;
 }
 
 void QDrive::start() {
@@ -109,6 +110,7 @@ auto QDrive::calibrate() -> CalibrationStatus {
     if (!enabled) return CalibrationStatus::EnvironmentError; // 如果没有使能,则不能校准
     if (started) return CalibrationStatus::Busy;              // 如果已经启动,则不能校准
     calibrated = false;                                       // 标记为未校准(停止isr)
+    previous_angle = NAN;
 
     constexpr int SAMPLE_COUNT = 100;
 
@@ -263,6 +265,7 @@ auto QDrive::current_calibrate() -> CalibrationStatus {
     constexpr float MAX_OFFSET_CURRENT = FOC_MAX_CURRENT * 0.1f;
     const auto calibrate_status = calibrated; // 保存当前校准状态
     calibrated = false;                       // 标记为未校准(停止isr)
+    previous_angle = NAN;
 
     set_phase_voltage(0, 0, 0); // 设置电压为0
     current_sensor.set_offset(0, 0, 0);
@@ -376,6 +379,7 @@ void QDrive::loopCtrl() {
     electrical_angle = wrap(angle * pole_pairs);
 
     /**2.计算转速**/
+    if (!isfinite(previous_angle)) previous_angle = angle;
     speed = speed_filter(wrap(angle - previous_angle) * ctrl_frequency);
     previous_angle = angle;
 

@@ -150,7 +150,7 @@ private:
 
     // 运行时参数
     float angle{0};            // 当前电机角度,单位rad
-    float previous_angle{0};   // 上一轮电机角度,单位rad
+    float previous_angle{NAN};   // 上一轮电机角度,单位rad
     float electrical_angle{0}; // 当前电机电角度,单位rad
     float speed{0};            // 电机转速,单位rad/s
     float voltage{1};          // 母线电压,单位V
