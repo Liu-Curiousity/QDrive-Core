@@ -129,8 +129,6 @@ protected:
     bool encoder_direction{true}; // true if the encoder is in the same direction as the motor(Uq)
     float phase_resistance{NAN};  // 相电阻,单位Ω
     float phase_inductance{NAN};  // 相电感,单位H
-    float iu_offset{0};           // U相电流偏置,单位A
-    float iv_offset{0};           // V相电流偏置,单位A
     float zero_electric_angle{0}; // 电机零点电角度,单位rad
 
     static float wrap(float value, float min, float max);
