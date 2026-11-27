@@ -22,6 +22,7 @@
 
 #include "Filter.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <initializer_list>
 #include <numbers>
@@ -192,10 +193,13 @@ class MovingAverageFilter final : public Filter {
 public:
     /**
      * @brief constructor
-     * @param window_size window size
+     * @param window_size window size, 0 selects a single-sample window
      */
     explicit MovingAverageFilter(const size_t window_size) :
-        window_size(window_size), values(new float[window_size]) {}
+        window_size(max(window_size, size_t{1})), values(new float[this->window_size]{}) {}
+
+    MovingAverageFilter(const MovingAverageFilter&) = delete;
+    MovingAverageFilter& operator=(const MovingAverageFilter&) = delete;
 
     ~MovingAverageFilter() override { delete[] values; }
 
@@ -217,11 +221,15 @@ private:
 
 class FIRFilter final : public Filter {
 public:
+    // An empty coefficient list selects a pass-through filter.
     FIRFilter(const initializer_list<float> coefficients) :
-        order(coefficients.size()), coef(new float[order]), buffer(new float[order]) {
+        order(max(coefficients.size(), size_t{1})), coef(new float[order]), buffer(new float[order]{}) {
         ranges::copy(coefficients, coef);
-        std::fill_n(buffer, order, 0.0f);
+        if (coefficients.size() == 0) coef[0] = 1.0f;
     }
+
+    FIRFilter(const FIRFilter&) = delete;
+    FIRFilter& operator=(const FIRFilter&) = delete;
 
     ~FIRFilter() override {
         delete[] coef;
