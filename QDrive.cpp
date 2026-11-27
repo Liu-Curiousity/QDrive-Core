@@ -84,6 +84,8 @@ void QDrive::enable() {
 }
 
 void QDrive::disable() {
+    enabled = false;
+    stop();
     //1.关闭BLDC驱动
     if (bldc_driver.enabled) {
         bldc_driver.set_duty(0, 0, 0);
@@ -92,7 +94,6 @@ void QDrive::disable() {
     //2.关闭编码器
     if (bldc_encoder.enabled)
         bldc_encoder.disable();
-    enabled = false;
 }
 
 void QDrive::start() {
@@ -100,9 +101,9 @@ void QDrive::start() {
 }
 
 void QDrive::stop() {
+    started = false;
     pid_current_d.reset();
     pid_current_q.reset();
-    started = false;
 }
 
 auto QDrive::calibrate() -> CalibrationStatus {
@@ -352,11 +353,13 @@ void QDrive::SetPhaseVoltage(float ud, float uq, const float electrical_angle) {
 }
 
 void QDrive::updateVoltage(const float new_voltage) {
-    if (new_voltage <= 0) return;
+    if (!std::isfinite(new_voltage) || new_voltage <= 0) return;
     pid_current_q.kp *= voltage / new_voltage;
     pid_current_d.kp *= voltage / new_voltage;
     pid_current_q.ki *= voltage / new_voltage;
     pid_current_d.ki *= voltage / new_voltage;
+    pid_current_q.kd *= voltage / new_voltage;
+    pid_current_d.kd *= voltage / new_voltage;
     voltage = new_voltage;
 }
 
