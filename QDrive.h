@@ -66,29 +66,32 @@ public:
     /**
      * @brief 初始化
      * @param pole_pairs 极对数
-     * @param CtrlFrequency 控制频率,单位Hz
-     * @param CurrentQFilter Q轴电流采样滤波器系数
-     * @param CurrentDFilter D轴电流采样滤波器系数
-     * @param SpeedFilter 速度滤波器系数
+     * @param ctrl_frequency 控制频率,单位Hz
+     * @param current_q_filter Q轴电流采样滤波器系数
+     * @param current_d_filter D轴电流采样滤波器系数
+     * @param speed_filter 速度滤波器系数
      * @param driver BLDC驱动
      * @param encoder 编码器驱动
      * @param current_sensor 电流传感器
-     * @param PID_CurrentQ Q轴电流PID
-     * @param PID_CurrentD D轴电流PID
+     * @param pid_current_q Q轴电流PID
+     * @param pid_current_d D轴电流PID
      */
-    QDrive(const uint8_t pole_pairs, const uint16_t CtrlFrequency,
-           Filter& CurrentQFilter, Filter& CurrentDFilter, Filter& SpeedFilter,
+    QDrive(const uint8_t pole_pairs, const uint16_t ctrl_frequency,
+           Filter& current_q_filter, Filter& current_d_filter, Filter& speed_filter,
            BLDC_Driver& driver, Encoder& encoder, CurrentSensor& current_sensor,
-           const PID& PID_CurrentQ, const PID& PID_CurrentD) :
-        pole_pairs(pole_pairs), ctrl_frequency(CtrlFrequency),
-        pid_current_q(PID_CurrentQ), pid_current_d(PID_CurrentD),
+           const PID& pid_current_q, const PID& pid_current_d) :
+        pole_pairs(pole_pairs), ctrl_frequency(ctrl_frequency),
+        pid_current_q(pid_current_q), pid_current_d(pid_current_d),
         bldc_driver(driver), bldc_encoder(encoder), current_sensor(current_sensor),
-        current_q_filter(CurrentQFilter), current_d_filter(CurrentDFilter), speed_filter(SpeedFilter) {}
+        current_q_filter(current_q_filter), current_d_filter(current_d_filter), speed_filter(speed_filter) {}
 
-    [[nodiscard]] float getSpeed() const { return speed; }     // 获取电机转速,单位rad/s
-    [[nodiscard]] float getAngle() const { return angle; }     // 获取电机角度,单位rad
-    [[nodiscard]] float getCurrent() const { return Iq; }      // 获取Q轴电流,单位A
-    [[nodiscard]] float getVoltage() const { return voltage; } // 获取母线电压,单位V
+    QDrive(const QDrive&) = delete;
+    QDrive& operator=(const QDrive&) = delete;
+
+    [[nodiscard]] float get_speed() const { return speed; }     // 获取电机转速,单位rad/s
+    [[nodiscard]] float get_angle() const { return angle; }     // 获取电机角度,单位rad
+    [[nodiscard]] float get_current() const { return Iq; }      // 获取Q轴电流,单位A
+    [[nodiscard]] float get_voltage() const { return voltage; } // 获取母线电压,单位V
 
     void init();
     void enable();
@@ -113,7 +116,7 @@ public:
      * @brief 更新母线电压,用于调整控制回路增益
      * @param new_voltage 母线电压,单位V
      */
-    void updateVoltage(float new_voltage);
+    void update_voltage(float new_voltage);
 
     // 初始化配置项
     const uint8_t pole_pairs{};      // 极对数
@@ -131,7 +134,7 @@ protected:
     float phase_inductance{NAN};  // 相电感,单位H
     float zero_electric_angle{0}; // 电机零点电角度,单位rad
 
-    static float wrap(float value, float min, float max);
+    static float wrap(float value, float min = -std::numbers::pi_v<float>, float max = std::numbers::pi_v<float>);
 
 private:
     //PID类
@@ -168,8 +171,8 @@ private:
     float Iq{0}; // Q轴电流,单位A
     float Id{0}; // D轴电流,单位A
 
-    void UpdateCurrent(float iu, float iv, float iw);
-    void SetPhaseVoltage(float ud, float uq, float electrical_angle);
+    void update_current(float iu, float iv, float iw);
+    void set_phase_voltage(float ud, float uq, float electrical_angle);
 };
 
 #endif //FOC_H

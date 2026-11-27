@@ -162,17 +162,18 @@ auto QDrive::calibrate() -> CalibrationStatus {
     const float voltage_align = clamp(phase_duty / 0.75f, -1.0f, 1.0f);
 
     /*3.校准编码器正方向,使其与q轴正方向相同*/
-    SetPhaseVoltage(voltage_align * 0.6f, 0, 0);
+    set_phase_voltage(voltage_align * 0.6f, 0, 0);
     QDRIVE_DELAY_MS(SAMPLE_COUNT);
     // 读取电机角度,100次平均
     float begin_angle = 0;
     for (int i = 0; i < SAMPLE_COUNT; ++i) {
+        // TODO:正常编码器读数跨零点时，角度平均仍然错误
         begin_angle += bldc_encoder.get_angle() / SAMPLE_COUNT;
     }
     // 按q轴正方向硬拖2pi电角度
     for (int i = 0; i < 3 * SAMPLE_COUNT; ++i) {
         const float angle = 2 * numbers::pi_v<float> * i / (3 * SAMPLE_COUNT);
-        SetPhaseVoltage(voltage_align * 0.6f, 0, angle);
+        set_phase_voltage(voltage_align * 0.6f, 0, angle);
         QDRIVE_DELAY_MS(1);
     }
     // 读取电机角度,SAMPLE_COUNT次平均
@@ -197,10 +198,10 @@ auto QDrive::calibrate() -> CalibrationStatus {
         // 按q轴正方向硬拖2pi电角度
         for (int j = 0; j < 2 * SAMPLE_COUNT; ++j) {
             const float angle = 2 * numbers::pi_v<float> * j / (2 * SAMPLE_COUNT);
-            SetPhaseVoltage(voltage_align * 0.6f, 0, angle);
+            set_phase_voltage(voltage_align * 0.6f, 0, angle);
             QDRIVE_DELAY_MS(1);
         }
-        SetPhaseVoltage(voltage_align, 0, 0);
+        set_phase_voltage(voltage_align, 0, 0);
         // 测量该极对的零点
         float pole_offset = 0;
         for (int j = 0; j < 2 * SAMPLE_COUNT; ++j) {
@@ -210,7 +211,7 @@ auto QDrive::calibrate() -> CalibrationStatus {
         }
         // 检测：每次转动角度正常,没有堵转
         if (i > 0) {
-            const float angle_diff = wrap(pole_offset - prev_offset, -numbers::pi_v<float>, numbers::pi_v<float>);
+            const float angle_diff = wrap(pole_offset - prev_offset);
             if (abs(angle_diff + 2 * numbers::pi_v<float> / pole_pairs) > max_allowed_offset_drift) {
                 bldc_driver.set_duty(0, 0, 0);
                 return CalibrationStatus::EncoderError; // 编码器测量不稳定
@@ -233,7 +234,7 @@ auto QDrive::calibrate() -> CalibrationStatus {
     Encoder::CalibrateStatus encoder_calibrate_status{};
     for (uint32_t ramp = 1, i = 0; i < 25 * pole_pairs * 3000; i += ramp) {
         const float angle = i % 3000 / 3000.0f * 2 * numbers::pi_v<float>;
-        SetPhaseVoltage(voltage_align * 0.8f, 0, angle);
+        set_phase_voltage(voltage_align * 0.8f, 0, angle);
         encoder_calibrate_status = bldc_encoder.calibrate_status();
         if (encoder_calibrate_status != Encoder::CalibrateStatus::InProgress) {
             ramp--;
@@ -263,7 +264,7 @@ auto QDrive::current_calibrate() -> CalibrationStatus {
     const auto calibrate_status = calibrated; // 保存当前校准状态
     calibrated = false;                       // 标记为未校准(停止isr)
 
-    SetPhaseVoltage(0, 0, 0); // 设置电压为0
+    set_phase_voltage(0, 0, 0); // 设置电压为0
     current_sensor.set_offset(0, 0, 0);
     float iu_offset = 0, iv_offset = 0;
     QDRIVE_DELAY_MS(30);
@@ -289,7 +290,7 @@ auto QDrive::current_calibrate() -> CalibrationStatus {
  * @param iw W相电流
  */
 __attribute__((section(".ccmram_func")))
-void QDrive::UpdateCurrent(const float iu, const float iv, const float iw) {
+void QDrive::update_current(const float iu, const float iv, const float iw) {
     /**1.保存电流值**/
     Iu = iu;
     Iv = iv;
@@ -313,7 +314,7 @@ void QDrive::UpdateCurrent(const float iu, const float iv, const float iw) {
  * @param electrical_angle 电机电角度,单位弧度
  */
 __attribute__((section(".ccmram_func")))
-void QDrive::SetPhaseVoltage(float ud, float uq, const float electrical_angle) {
+void QDrive::set_phase_voltage(float ud, float uq, const float electrical_angle) {
     if (const float u_join_2 = ud * ud + uq * uq; u_join_2 > 1.0f) {
         const float scale = 1.0f / sqrt(u_join_2);
         ud *= scale;
@@ -351,19 +352,15 @@ void QDrive::SetPhaseVoltage(float ud, float uq, const float electrical_angle) {
     bldc_driver.set_duty(Uu, Uv, Uw);
 }
 
-void QDrive::updateVoltage(const float new_voltage) {
+void QDrive::update_voltage(const float new_voltage) {
     if (!std::isfinite(new_voltage) || new_voltage <= 0) return;
-    pid_current_q.kp *= voltage / new_voltage;
-    pid_current_d.kp *= voltage / new_voltage;
-    pid_current_q.ki *= voltage / new_voltage;
-    pid_current_d.ki *= voltage / new_voltage;
-    pid_current_q.kd *= voltage / new_voltage;
-    pid_current_d.kd *= voltage / new_voltage;
     voltage = new_voltage;
+    pid_current_q.set_gain(1 / voltage);
+    pid_current_d.set_gain(1 / voltage);
 }
 
 void QDrive::Ctrl(const float target_iq) {
-    pid_current_q.SetTarget(target_iq);
+    pid_current_q.set_target(target_iq);
 }
 
 /*CCMRAM加速运行*/
@@ -374,18 +371,16 @@ void QDrive::loopCtrl() {
 
     /**1.读取编码器角度**/
     angle = encoder_direction ?
-            wrap(zero_electric_angle + bldc_encoder.get_angle(), 0, 2 * numbers::pi_v<float>) :
-            wrap(zero_electric_angle - bldc_encoder.get_angle(), 0, 2 * numbers::pi_v<float>);
-    electrical_angle = wrap(angle * pole_pairs, 0, 2 * numbers::pi_v<float>);
+            wrap(zero_electric_angle + bldc_encoder.get_angle()) :
+            wrap(zero_electric_angle - bldc_encoder.get_angle());
+    electrical_angle = wrap(angle * pole_pairs);
 
     /**2.计算转速**/
-    speed = speed_filter(
-        wrap(angle - previous_angle, -numbers::pi_v<float>, numbers::pi_v<float>) * ctrl_frequency
-    );
+    speed = speed_filter(wrap(angle - previous_angle) * ctrl_frequency);
     previous_angle = angle;
 
     /**3.电流变换**/
-    UpdateCurrent(current_sensor.iu, current_sensor.iv, current_sensor.iw);
+    update_current(current_sensor.iu, current_sensor.iv, current_sensor.iw);
 
     float ud = 0, uq = 0;
     if (started) {
@@ -393,5 +388,5 @@ void QDrive::loopCtrl() {
         ud = pid_current_d.calc(Id);
         uq = pid_current_q.calc(Iq);
     }
-    SetPhaseVoltage(ud, uq, electrical_angle);
+    set_phase_voltage(ud, uq, electrical_angle);
 }
