@@ -109,18 +109,50 @@ void QDrive::stop() {
 auto QDrive::calibrate() -> CalibrationStatus {
     if (!enabled) return CalibrationStatus::EnvironmentError; // 如果没有使能,则不能校准
     if (started) return CalibrationStatus::Busy;              // 如果已经启动,则不能校准
-    calibrated = false;                                       // 标记为未校准(停止isr)
+    calibrated = false;
     previous_angle = NAN;
+    float voltage_align{0};
 
+    auto status = current_calibrate();
+    if (status != CalibrationStatus::Success) return status;
+    status = resistance_calibrate(voltage_align);
+    if (status != CalibrationStatus::Success) return status;
+    status = encoder_direction_calibrate(voltage_align);
+    if (status != CalibrationStatus::Success) return status;
+    status = electric_angle_calibrate(voltage_align);
+    if (status != CalibrationStatus::Success) return status;
+    status = encoder_calibrate(voltage_align);
+    if (status != CalibrationStatus::Success) return status;
+
+    calibrated = true;
+    return CalibrationStatus::Success;
+}
+
+auto QDrive::current_calibrate() -> CalibrationStatus {
+    constexpr int SAMPLE_COUNT = 200;
+    constexpr float MAX_OFFSET_CURRENT = FOC_MAX_CURRENT * 0.1f;
+
+    set_phase_voltage(0, 0, 0); // 设置电压为0
+    current_sensor.set_offset(0, 0, 0);
+    float iu_offset = 0, iv_offset = 0;
+    QDRIVE_DELAY_MS(30);
+    for (int i = 0; i < SAMPLE_COUNT; ++i) {
+        // 读取电流值,200次平均
+        iu_offset += current_sensor.iu / SAMPLE_COUNT;
+        iv_offset += current_sensor.iv / SAMPLE_COUNT;
+        QDRIVE_DELAY_MS(1);
+    }
+    bldc_driver.set_duty(0, 0, 0);
+
+    if (abs(iu_offset) > MAX_OFFSET_CURRENT || abs(iv_offset) > MAX_OFFSET_CURRENT)
+        return CalibrationStatus::CurrentSensorError;
+    current_sensor.set_offset(-iu_offset, -iv_offset, iu_offset + iv_offset);
+    return CalibrationStatus::Success;
+}
+
+auto QDrive::resistance_calibrate(float& voltage_align) -> CalibrationStatus {
     constexpr int SAMPLE_COUNT = 100;
 
-    /*1.校准电流*/
-    if (current_calibrate() != CalibrationStatus::Success) {
-        bldc_driver.set_duty(0, 0, 0);
-        return CalibrationStatus::CurrentSensorError;
-    }
-
-    /*2.测量相电阻,测试驱动,确定后续校准使用电压*/
     bldc_driver.set_duty(0, 0, 0);
     float phase_duty = 0;
     constexpr float MAX_DUTY = 0.8f;
@@ -161,9 +193,14 @@ auto QDrive::calibrate() -> CalibrationStatus {
     phase_resistance = (phase_resistance_u + phase_resistance_v + phase_resistance_w) / 3;
 
     bldc_driver.set_duty(0, 0, 0);
-    const float voltage_align = clamp(phase_duty / 0.75f, -1.0f, 1.0f);
+    voltage_align = clamp(phase_duty / 0.75f, -1.0f, 1.0f);
 
-    /*3.校准编码器正方向,使其与q轴正方向相同*/
+    return CalibrationStatus::Success;
+}
+
+auto QDrive::encoder_direction_calibrate(const float voltage_align) -> CalibrationStatus {
+    constexpr int SAMPLE_COUNT = 100;
+
     set_phase_voltage(voltage_align * 0.6f, 0, 0);
     QDRIVE_DELAY_MS(SAMPLE_COUNT);
     // 读取电机角度,100次平均
@@ -190,8 +227,12 @@ auto QDrive::calibrate() -> CalibrationStatus {
     } else {
         encoder_direction = false;
     }
+    return CalibrationStatus::Success;
+}
 
-    /*4.校准电角度零点*/
+auto QDrive::electric_angle_calibrate(const float voltage_align) -> CalibrationStatus {
+    constexpr int SAMPLE_COUNT = 100;
+
     float sum_offset_angle = 0;
     float prev_offset = 0;
     const float max_allowed_offset_drift = 2 * numbers::pi_v<float> / pole_pairs * 0.3f; // 允许的零点偏差
@@ -230,7 +271,10 @@ auto QDrive::calibrate() -> CalibrationStatus {
     else
         zero_electric_angle += bldc_encoder.resolution - remainder;
 
-    /*5.准编码器自校准*/
+    return CalibrationStatus::Success;
+}
+
+auto QDrive::encoder_calibrate(const float voltage_align) -> CalibrationStatus {
     bldc_encoder.disable();
     bldc_encoder.start_calibrate();
     Encoder::CalibrateStatus encoder_calibrate_status{};
@@ -253,36 +297,6 @@ auto QDrive::calibrate() -> CalibrationStatus {
 
     if (encoder_calibrate_status != Encoder::Success)
         return CalibrationStatus::EncoderError;
-    calibrated = true;
-    return CalibrationStatus::Success;
-}
-
-auto QDrive::current_calibrate() -> CalibrationStatus {
-    if (!enabled) return CalibrationStatus::EnvironmentError; // 如果没有使能,则不能校准
-    if (started) return CalibrationStatus::Busy;              // 如果已经启动,则不能校准
-
-    constexpr int SAMPLE_COUNT = 200;
-    constexpr float MAX_OFFSET_CURRENT = FOC_MAX_CURRENT * 0.1f;
-    const auto calibrate_status = calibrated; // 保存当前校准状态
-    calibrated = false;                       // 标记为未校准(停止isr)
-    previous_angle = NAN;
-
-    set_phase_voltage(0, 0, 0); // 设置电压为0
-    current_sensor.set_offset(0, 0, 0);
-    float iu_offset = 0, iv_offset = 0;
-    QDRIVE_DELAY_MS(30);
-    for (int i = 0; i < SAMPLE_COUNT; ++i) {
-        // 读取电流值,200次平均
-        iu_offset += current_sensor.iu / SAMPLE_COUNT;
-        iv_offset += current_sensor.iv / SAMPLE_COUNT;
-        QDRIVE_DELAY_MS(1);
-    }
-    bldc_driver.set_duty(0, 0, 0);
-
-    if (abs(iu_offset) > MAX_OFFSET_CURRENT || abs(iv_offset) > MAX_OFFSET_CURRENT)
-        return CalibrationStatus::CurrentSensorError;
-    current_sensor.set_offset(-iu_offset, -iv_offset, iu_offset + iv_offset);
-    calibrated = calibrate_status; // 恢复校准状态
     return CalibrationStatus::Success;
 }
 

@@ -98,8 +98,7 @@ public:
     void disable();
     void start();
     void stop();
-    CalibrationStatus calibrate();         // 基础校准
-    CalibrationStatus current_calibrate(); // 电流偏置校准
+    CalibrationStatus calibrate(); // 全部校准
 
     /**
      * @brief FOC控制设置函数
@@ -137,6 +136,12 @@ protected:
     static float wrap(float value, float min = -std::numbers::pi_v<float>, float max = std::numbers::pi_v<float>);
 
 private:
+    CalibrationStatus current_calibrate();                              // 电流偏置校准
+    CalibrationStatus resistance_calibrate(float& voltage_align);       // 相电阻测量
+    CalibrationStatus encoder_direction_calibrate(float voltage_align); // 编码器方向校准
+    CalibrationStatus electric_angle_calibrate(float voltage_align);    // 电角度零点校准
+    CalibrationStatus encoder_calibrate(float voltage_align);           // 编码器自校准
+
     //PID类
     PID pid_current_q; // Q轴电流PID
     PID pid_current_d; // D轴电流PID
@@ -150,7 +155,7 @@ private:
 
     // 运行时参数
     float angle{0};            // 当前电机角度,单位rad
-    float previous_angle{NAN};   // 上一轮电机角度,单位rad
+    float previous_angle{NAN}; // 上一轮电机角度,单位rad
     float electrical_angle{0}; // 当前电机电角度,单位rad
     float speed{0};            // 电机转速,单位rad/s
     float voltage{1};          // 母线电压,单位V
