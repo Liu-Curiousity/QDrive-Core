@@ -125,7 +125,7 @@ auto QDrive::calibrate() -> CalibrationStatus {
     constexpr float MAX_ABS_CURRENT = 1.5f;
     constexpr float TARGET_CURRENT_RATIO = 0.9f;
     float phase_resistance_u{0}, phase_resistance_v{0}, phase_resistance_w{0};
-    const auto measure_phase = [&](const float &current, float &resistance, auto set_duty) {
+    const auto measure_phase = [&](const float& current, float& resistance, auto set_duty) {
         // 升压直到达到目标电流或达到最大占空比
         for (phase_duty = 0; phase_duty < MAX_DUTY &&
                              current < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO &&
@@ -275,10 +275,10 @@ auto QDrive::current_calibrate() -> CalibrationStatus {
     }
     bldc_driver.set_duty(0, 0, 0);
 
-    calibrated = calibrate_status; // 恢复校准状态
     if (abs(iu_offset) > MAX_OFFSET_CURRENT || abs(iv_offset) > MAX_OFFSET_CURRENT)
         return CalibrationStatus::CurrentSensorError;
     current_sensor.set_offset(-iu_offset, -iv_offset, iu_offset + iv_offset);
+    calibrated = calibrate_status; // 恢复校准状态
     return CalibrationStatus::Success;
 }
 
@@ -352,7 +352,7 @@ void QDrive::SetPhaseVoltage(float ud, float uq, const float electrical_angle) {
 }
 
 void QDrive::updateVoltage(const float new_voltage) {
-    if (new_voltage == 0) return;
+    if (new_voltage <= 0) return;
     pid_current_q.kp *= voltage / new_voltage;
     pid_current_d.kp *= voltage / new_voltage;
     pid_current_q.ki *= voltage / new_voltage;
@@ -370,20 +370,20 @@ void QDrive::loopCtrl() {
     if (!enabled) return;    // 如果没有使能,则不能运行
     if (!calibrated) return; // 如果没有校准,则不能运行
 
-    /**1.电流变换**/
-    UpdateCurrent(current_sensor.iu, current_sensor.iv, current_sensor.iw);
-
-    /**2.读取编码器角度**/
+    /**1.读取编码器角度**/
     angle = encoder_direction ?
             wrap(zero_electric_angle + bldc_encoder.get_angle(), 0, 2 * numbers::pi_v<float>) :
             wrap(zero_electric_angle - bldc_encoder.get_angle(), 0, 2 * numbers::pi_v<float>);
     electrical_angle = wrap(angle * pole_pairs, 0, 2 * numbers::pi_v<float>);
 
-    /**3.计算转速**/
+    /**2.计算转速**/
     speed = speed_filter(
         wrap(angle - previous_angle, -numbers::pi_v<float>, numbers::pi_v<float>) * ctrl_frequency
     );
     previous_angle = angle;
+
+    /**3.电流变换**/
+    UpdateCurrent(current_sensor.iu, current_sensor.iv, current_sensor.iw);
 
     float ud = 0, uq = 0;
     if (started) {
