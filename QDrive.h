@@ -52,19 +52,6 @@
  */
 class QDrive {
 public:
-    struct CtrlType {
-        enum Type {
-            CurrentCtrl = 0,
-            SpeedCtrl = 1,
-            AngleCtrl = 2,
-            StepAngleCtrl = 3,
-            LowSpeedCtrl = 4,
-            NoCtrl = 0xFF,
-        } type = NoCtrl;
-
-        float value = 0;
-    };
-
     enum class CalibrationStatus {
         Success = 0,
         Busy = 1,
@@ -79,8 +66,7 @@ public:
     /**
      * @brief 初始化
      * @param pole_pairs 极对数
-     * @param CtrlFrequency 控制频率,用于计算转速
-     * @param CurrentCtrlFrequency 电流控制频率,单位Hz
+     * @param CtrlFrequency 控制频率,单位Hz
      * @param CurrentQFilter Q轴电流采样滤波器系数
      * @param CurrentDFilter D轴电流采样滤波器系数
      * @param SpeedFilter 速度滤波器系数
@@ -89,49 +75,34 @@ public:
      * @param current_sensor 电流传感器
      * @param PID_CurrentQ Q轴电流PID
      * @param PID_CurrentD D轴电流PID
-     * @param PID_Speed 速度PID
-     * @param PID_Angle 角度PID
      */
-    QDrive(const uint8_t pole_pairs, const uint16_t CtrlFrequency, const uint16_t CurrentCtrlFrequency,
+    QDrive(const uint8_t pole_pairs, const uint16_t CtrlFrequency,
            Filter& CurrentQFilter, Filter& CurrentDFilter, Filter& SpeedFilter,
            BLDC_Driver& driver, Encoder& encoder, CurrentSensor& current_sensor,
-           const PID& PID_CurrentQ, const PID& PID_CurrentD, const PID& PID_Speed, const PID& PID_Angle) :
-        pole_pairs(pole_pairs), CtrlFrequency(CtrlFrequency), CurrentCtrlFrequency(CurrentCtrlFrequency),
-        PID_CurrentQ(PID_CurrentQ), PID_CurrentD(PID_CurrentD), PID_Speed(PID_Speed), PID_Angle(PID_Angle),
+           const PID& PID_CurrentQ, const PID& PID_CurrentD) :
+        pole_pairs(pole_pairs), ctrl_frequency(CtrlFrequency),
+        pid_current_q(PID_CurrentQ), pid_current_d(PID_CurrentD),
         bldc_driver(driver), bldc_encoder(encoder), current_sensor(current_sensor),
-        CurrentQFilter(CurrentQFilter), CurrentDFilter(CurrentDFilter), SpeedFilter(SpeedFilter) {
-        anticogging_map = new float[map_len]{};
-    }
+        current_q_filter(CurrentQFilter), current_d_filter(CurrentDFilter), speed_filter(SpeedFilter) {}
 
-    ~QDrive() {
-        delete[] anticogging_map;
-    }
-
-    [[nodiscard]] CtrlType getCtrlType() const { return ctrl_type; } // 获取控制模式
-    [[nodiscard]] float getSpeed() const { return Speed; }           // 获取电机转速,单位rad/s
-    [[nodiscard]] float getAngle() const { return Angle; }           // 获取电机角度,单位rad
-    [[nodiscard]] float getCurrent() const { return Iq; }            // 获取Q轴电流,单位A
-    [[nodiscard]] float getVoltage() const { return Voltage; }       // 获取母线电压,单位V
+    [[nodiscard]] float getSpeed() const { return speed; }     // 获取电机转速,单位rad/s
+    [[nodiscard]] float getAngle() const { return angle; }     // 获取电机角度,单位rad
+    [[nodiscard]] float getCurrent() const { return Iq; }      // 获取Q轴电流,单位A
+    [[nodiscard]] float getVoltage() const { return voltage; } // 获取母线电压,单位V
 
     void init();
     void enable();
     void disable();
     void start();
     void stop();
-    CalibrationStatus calibrate();             // 基础校准
-    CalibrationStatus current_calibrate();     // 电流偏置校准
-    CalibrationStatus anticogging_calibrate(); // 抗齿槽校准
+    CalibrationStatus calibrate();         // 基础校准
+    CalibrationStatus current_calibrate(); // 电流偏置校准
 
     /**
      * @brief FOC控制设置函数
-     * @param ctrl_type 控制类型
+     * @param target_iq 目标电流
      */
-    void Ctrl(CtrlType ctrl_type);
-
-    /**
-     * @brief FOC控制(速度环、角度环)中断服务函数
-     */
-    void Ctrl_ISR();
+    void Ctrl(float target_iq);
 
     /**
      * @brief FOC电流闭环控制中断服务函数
@@ -140,78 +111,65 @@ public:
 
     /**
      * @brief 更新母线电压,用于调整控制回路增益
-     * @param voltage 母线电压,单位V
+     * @param new_voltage 母线电压,单位V
      */
-    void updateVoltage(float voltage);
+    void updateVoltage(float new_voltage);
 
     // 初始化配置项
-    const uint8_t pole_pairs{};            // 极对数
-    const uint16_t CtrlFrequency{};        // 控制频率(速度环、角度环),单位Hz
-    const uint16_t CurrentCtrlFrequency{}; // 控制频率(电流环),单位Hz
+    const uint8_t pole_pairs{};      // 极对数
+    const uint16_t ctrl_frequency{}; // 控制频率,单位Hz
 
-    bool initialized{false};            // 是否初始化
-    bool enabled{false};                // 是否使能
-    bool started{false};                // 是否启动
-    bool calibrated{false};             // 是否校准过
-    bool anticogging_enabled{false};    // 是否开启齿槽转矩补偿
-    bool anticogging_calibrated{false}; // 是否校准过齿槽转矩
+    bool initialized{false}; // 是否初始化
+    bool enabled{false};     // 是否使能
+    bool started{false};     // 是否启动
+    bool calibrated{false};  // 是否校准过
 
 protected:
-    //PID类
-    PID PID_CurrentQ;         // Q轴电流PID
-    PID PID_CurrentD;         // D轴电流PID
-    PID PID_Speed;            // 速度PID
-    PID PID_Angle;            // 角度PID
-    CtrlType pre_ctrl_type{}; // 预控制量
-    float target_iq{0.0f};    // 目标Q轴电流
-
-    float Voltage{1}; //母线电压
-
     // 校准参数
-    bool encoder_direction{true};            // true if the encoder is in the same direction as the motor(Uq)
-    float phase_resistance{NAN};             // 相电阻,单位Ω
-    float phase_inductance{NAN};             // 相电感,单位H
-    float iu_offset{0};                      // U相电流偏置,单位A
-    float iv_offset{0};                      // V相电流偏置,单位A
-    float zero_electric_angle{0};            // 电机零点电角度,单位rad
-    static constexpr uint16_t map_len{2000}; // 齿槽转矩校准点数
-    float *anticogging_map{};                // 齿槽转矩补偿表
-    bool anticogging_calibrating{false};     // 齿槽转矩是否正在校准
+    bool encoder_direction{true}; // true if the encoder is in the same direction as the motor(Uq)
+    float phase_resistance{NAN};  // 相电阻,单位Ω
+    float phase_inductance{NAN};  // 相电感,单位H
+    float iu_offset{0};           // U相电流偏置,单位A
+    float iv_offset{0};           // V相电流偏置,单位A
+    float zero_electric_angle{0}; // 电机零点电角度,单位rad
 
     static float wrap(float value, float min, float max);
 
 private:
-    CtrlType ctrl_type{.type = CtrlType::CurrentCtrl, .value = 0}; //当前控制类型
-    BLDC_Driver& bldc_driver;                     //驱动器
-    Encoder& bldc_encoder;                        //编码器
-    CurrentSensor& current_sensor;                //电流传感器
-    Filter& CurrentQFilter;                       //Q轴电流低通滤波器
-    Filter& CurrentDFilter;                       //D轴电流低通滤波器
-    Filter& SpeedFilter;                          //速度低通滤波器
+    //PID类
+    PID pid_current_q; // Q轴电流PID
+    PID pid_current_d; // D轴电流PID
+
+    BLDC_Driver& bldc_driver;      // 驱动器
+    Encoder& bldc_encoder;         // 编码器
+    CurrentSensor& current_sensor; // 电流传感器
+    Filter& current_q_filter;      // Q轴电流低通滤波器
+    Filter& current_d_filter;      // D轴电流低通滤波器
+    Filter& speed_filter;          // 速度低通滤波器
 
     // 运行时参数
-    float Angle{0};           // 当前电机角度,单位rad
-    float PreviousAngle{0};   // 上一次电机角度(速度环、角度环更新中),单位rad
-    float ElectricalAngle{0}; // 当前电机电角度,单位rad
-    float Speed{0};           // 电机转速,单位rad/s
+    float angle{0};            // 当前电机角度,单位rad
+    float previous_angle{0};   // 上一轮电机角度,单位rad
+    float electrical_angle{0}; // 当前电机电角度,单位rad
+    float speed{0};            // 电机转速,单位rad/s
+    float voltage{1};          // 母线电压,单位V
 
-    float Uu{0}; //U相电压
-    float Uv{0}; //V相电压
-    float Uw{0}; //W相电压
-    float Ua{0}; //A轴电压
-    float Ub{0}; //B轴电压
-    float Uq{0}; //切向电压
-    float Ud{0}; //法向电压
+    float Uu{0}; // U相电压
+    float Uv{0}; // V相电压
+    float Uw{0}; // W相电压
+    float Ua{0}; // A轴电压
+    float Ub{0}; // B轴电压
+    float Uq{0}; // 切向电压
+    float Ud{0}; // 法向电压
 
-    float Iu{0}; //U相电流,单位A
-    float Iv{0}; //V相电流,单位A
-    float Iw{0}; //W相电流,单位A
-    float Ia{0}; //A轴电流,单位A
-    float Ib{0}; //B轴电流,单位A
-    float Iq{0}; //Q轴电流,单位A
-    float Id{0}; //D轴电流,单位A
+    float Iu{0}; // U相电流,单位A
+    float Iv{0}; // V相电流,单位A
+    float Iw{0}; // W相电流,单位A
+    float Ia{0}; // A轴电流,单位A
+    float Ib{0}; // B轴电流,单位A
+    float Iq{0}; // Q轴电流,单位A
+    float Id{0}; // D轴电流,单位A
 
-    void load_ctrl(float angle);
     void UpdateCurrent(float iu, float iv, float iw);
     void SetPhaseVoltage(float ud, float uq, float electrical_angle);
 };

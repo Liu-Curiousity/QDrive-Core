@@ -100,11 +100,8 @@ void QDrive::start() {
 }
 
 void QDrive::stop() {
-    target_iq = 0;
-    PID_CurrentD.reset();
-    PID_CurrentQ.reset();
-    PID_Speed.reset();
-    PID_Angle.reset();
+    pid_current_d.reset();
+    pid_current_q.reset();
     started = false;
 }
 
@@ -140,7 +137,7 @@ auto QDrive::calibrate() -> CalibrationStatus {
         }
         // 测量相电阻
         for (int i = 0; i < SAMPLE_COUNT; ++i) {
-            phase_resistance_w += phase_duty * Voltage / current_sensor.iw / 0.75f / SAMPLE_COUNT;
+            phase_resistance_w += phase_duty * voltage / current_sensor.iw / 0.75f / SAMPLE_COUNT;
             QDRIVE_DELAY_MS(1);
         }
         if (abs(phase_resistance_w - FOC_PHASE_RESISTANCE) > 3) {
@@ -160,7 +157,7 @@ auto QDrive::calibrate() -> CalibrationStatus {
         }
         // 测量相电阻
         for (int i = 0; i < SAMPLE_COUNT; ++i) {
-            phase_resistance_v += phase_duty * Voltage / current_sensor.iv / 0.75f / SAMPLE_COUNT;
+            phase_resistance_v += phase_duty * voltage / current_sensor.iv / 0.75f / SAMPLE_COUNT;
             QDRIVE_DELAY_MS(1);
         }
         if (abs(phase_resistance_v - FOC_PHASE_RESISTANCE) > 3) {
@@ -180,7 +177,7 @@ auto QDrive::calibrate() -> CalibrationStatus {
         }
         // 测量相电阻
         for (int i = 0; i < SAMPLE_COUNT; ++i) {
-            phase_resistance_u += phase_duty * Voltage / current_sensor.iu / 0.75f / SAMPLE_COUNT;
+            phase_resistance_u += phase_duty * voltage / current_sensor.iu / 0.75f / SAMPLE_COUNT;
             QDRIVE_DELAY_MS(1);
         }
         if (abs(phase_resistance_u - FOC_PHASE_RESISTANCE) > 3) {
@@ -322,51 +319,6 @@ auto QDrive::current_calibrate() -> CalibrationStatus {
     return CalibrationStatus::Success;
 }
 
-auto QDrive::anticogging_calibrate() -> CalibrationStatus {
-    if (!enabled) return CalibrationStatus::EnvironmentError;         // 如果没有使能,则不能校准
-    if (!calibrated) return CalibrationStatus::EnvironmentError;      // 如果没有基础校准,则不能校准
-    if (started) return CalibrationStatus::Busy;                      // 如果已经启动,则不能校准
-    if (!anticogging_map) return CalibrationStatus::EnvironmentError; // 如果补偿表指针为空,则不能校准
-    anticogging_calibrated = false;                                   // 标记为未校准
-
-    Ctrl({CtrlType::CurrentCtrl, 0}); // 释放电机
-    anticogging_calibrating = true;   // 开始校准,即开始闭环控制
-    QDRIVE_DELAY_MS(5);
-    // 读取电角度零点校准后的电机角度,并确定补偿表开始索引
-    auto index = static_cast<uint16_t>(Angle * numbers::inv_pi_v<float> * 0.5f * map_len);
-    Ctrl({CtrlType::AngleCtrl, numbers::pi_v<float> * 2 * index / map_len}); // 先定位到前一个点,并延时做准备
-    QDRIVE_DELAY_MS(20);
-    float angle_ = 0, iq_ = 0;
-    // 采集初期几个点不可信任,多采集30个点将其覆盖
-    for (int i = 0; i < map_len + 30; ++i) {
-        index = (index + 1) % map_len;
-        Ctrl({CtrlType::AngleCtrl, numbers::pi_v<float> * 2 * index / map_len});
-        float speed_ = 0.03f;
-        while (abs(angle_ - numbers::pi_v<float> * 2 * index / map_len) > numbers::pi_v<float> * 2 / map_len / 10 ||
-               abs(speed_) > 0.008f) {
-            // 0度2pi度溢出补偿
-            float tmp = Angle;
-            if (numbers::pi_v<float> * 2 * index / map_len > 6.2 && tmp < 0.1) tmp += numbers::pi_v<float> * 2;
-            if (numbers::pi_v<float> * 2 * index / map_len < 0.1 && tmp > 6.2) tmp -= numbers::pi_v<float> * 2;
-            // 过个低通
-            angle_ = angle_ * 0.8f + tmp * 0.2f;
-            speed_ = speed_ * 0.97f + Speed * 0.03f;
-            iq_ = iq_ * 0.80f + Iq * 0.20f;
-            QDRIVE_DELAY_MS(1);
-        }
-        anticogging_map[index] = iq_;
-    }
-    Ctrl({CtrlType::CurrentCtrl, 0}); // 释放电机
-    anticogging_calibrating = false;  // 结束校准,即关闭闭环控制
-    // 后处理:将补偿表平移到0点(应为正转校准时的Iq平均值大于0(需推动转子转动))
-    const float anticogging_avg = accumulate(anticogging_map, anticogging_map + map_len, 0.0f) / map_len;
-    for (int i = 0; i < map_len; ++i) {
-        anticogging_map[i] -= anticogging_avg;
-    }
-    anticogging_calibrated = true;
-    return CalibrationStatus::Success;
-}
-
 /**
  * @brief FOC电流变换
  * @param iu U相电流
@@ -385,10 +337,10 @@ void QDrive::UpdateCurrent(const float iu, const float iv, const float iw) {
     Ib = (Iu + 2 * Iv) * numbers::inv_sqrt3_v<float>;
 
     /**3.帕克变换**/
-    const float cos_angle = cosf(ElectricalAngle);
-    const float sin_angle = sinf(ElectricalAngle);
-    Iq = CurrentQFilter(Ib * cos_angle - Ia * sin_angle);
-    Id = CurrentDFilter(Ib * sin_angle + Ia * cos_angle);
+    const float cos_angle = cosf(electrical_angle);
+    const float sin_angle = sinf(electrical_angle);
+    Iq = current_q_filter(Ib * cos_angle - Ia * sin_angle);
+    Id = current_d_filter(Ib * sin_angle + Ia * cos_angle);
 }
 
 /**
@@ -436,112 +388,17 @@ void QDrive::SetPhaseVoltage(float ud, float uq, const float electrical_angle) {
     bldc_driver.set_duty(Uu, Uv, Uw);
 }
 
-void QDrive::updateVoltage(const float voltage) {
-    if (voltage == 0) return;
-    PID_CurrentQ.kp *= Voltage / voltage;
-    PID_CurrentD.kp *= Voltage / voltage;
-    PID_CurrentQ.ki *= Voltage / voltage;
-    PID_CurrentD.ki *= Voltage / voltage;
-    Voltage = voltage;
+void QDrive::updateVoltage(const float new_voltage) {
+    if (new_voltage == 0) return;
+    pid_current_q.kp *= voltage / new_voltage;
+    pid_current_d.kp *= voltage / new_voltage;
+    pid_current_q.ki *= voltage / new_voltage;
+    pid_current_d.ki *= voltage / new_voltage;
+    voltage = new_voltage;
 }
 
-void QDrive::Ctrl(CtrlType ctrl_type) {
-    // 数据同步问题，必须先赋值value，再赋值type，否则被打断后会出问题
-    pre_ctrl_type.value = ctrl_type.value;
-    pre_ctrl_type.type = ctrl_type.type;
-}
-
-void QDrive::load_ctrl(const float angle) {
-    if (pre_ctrl_type.type == CtrlType::NoCtrl) return;
-    switch (pre_ctrl_type.type) {
-        case CtrlType::LowSpeedCtrl:
-            if (ctrl_type.type != pre_ctrl_type.type) {
-                // 当前控制模式不是低速控制时, 才设置角度
-                PID_Angle.reset();          // 重置PID角度环
-                PID_Angle.SetTarget(angle); // 使用当前角度为低速控制起始角度
-            }
-            break;
-        case CtrlType::StepAngleCtrl:
-            if (ctrl_type.type != pre_ctrl_type.type) {
-                PID_Angle.reset(); // 重置PID角度环
-                PID_Angle.SetTarget(angle + pre_ctrl_type.value);
-            } else {
-                PID_Angle.SetTarget(PID_Angle.target + pre_ctrl_type.value);
-            }
-            break;
-        case CtrlType::AngleCtrl:
-            if (ctrl_type.type != pre_ctrl_type.type) PID_Angle.reset(); // 重置PID角度环
-            // 使电机始终沿差值小于pi的方向转动
-            PID_Angle.SetTarget(angle + wrap(pre_ctrl_type.value - angle, -numbers::pi_v<float>,
-                                             numbers::pi_v<float>));
-            break;
-        case CtrlType::SpeedCtrl:
-            if (ctrl_type.type != pre_ctrl_type.type) PID_Speed.reset(); // 重置PID速度环
-            if (PID_Angle.output_limit_n && PID_Angle.output_limit_p)
-                pre_ctrl_type.value = clamp(pre_ctrl_type.value, PID_Angle.output_limit_n.value(),
-                                            PID_Angle.output_limit_p.value()); // 限制最大速度
-            PID_Speed.SetTarget(pre_ctrl_type.value);
-            break;
-        case CtrlType::CurrentCtrl:
-            if (ctrl_type.type != pre_ctrl_type.type) PID_CurrentQ.reset(); // 重置PID电流环
-            if (PID_Speed.output_limit_n && PID_Speed.output_limit_p)
-                pre_ctrl_type.value = clamp(pre_ctrl_type.value, PID_Speed.output_limit_n.value(),
-                                            PID_Speed.output_limit_p.value()); // 限制最大电流
-            target_iq = pre_ctrl_type.value;
-            break;
-        case CtrlType::NoCtrl:
-            break;
-    }
-    ctrl_type = pre_ctrl_type;
-    pre_ctrl_type = {.type = CtrlType::NoCtrl, .value = 0};
-}
-
-__attribute__((section(".ccmram_func")))
-void QDrive::Ctrl_ISR() {
-    static float PreviousAngle_ = Angle;
-    static float Angle_ = Angle;
-    if (!enabled) return;
-    if (!calibrated) return;
-
-    /*应用控制命令*/
-    load_ctrl(Angle_);
-    Angle_ = Angle;
-    if (started || anticogging_calibrating) {
-        switch (ctrl_type.type) {
-            /**1.角度步进实现的低速控制**/
-            case CtrlType::LowSpeedCtrl:
-                PID_Angle.SetTarget(PID_Angle.target + ctrl_type.value / CtrlFrequency);
-            /**2.角度、角度步进控制**/
-            case CtrlType::AngleCtrl:
-            case CtrlType::StepAngleCtrl:
-                if (PreviousAngle_ - Angle_ > numbers::pi_v<float>) {
-                    PID_Angle.target -= 2 * numbers::pi_v<float>;
-                } else if (PreviousAngle_ - Angle_ < -numbers::pi_v<float>) {
-                    PID_Angle.target += 2 * numbers::pi_v<float>;
-                }
-                if ((ctrl_type.type != CtrlType::LowSpeedCtrl || ctrl_type.value == 0) && // 利用C/C++短路机制
-                    abs(PID_Angle.target - Angle_) < bldc_encoder.resolution / 2)
-                    PID_Angle.target = Angle_;
-                PID_Speed.SetTarget(PID_Angle.calc(Angle_));
-            /**3.速度控制**/
-            case CtrlType::SpeedCtrl:
-                target_iq = PID_Speed.calc(Speed);
-            /**4.电流控制**/
-            case CtrlType::CurrentCtrl:
-                /*齿槽转矩补偿*/
-                if (anticogging_enabled && anticogging_calibrated && anticogging_calibrating) {
-                    const uint16_t index =
-                        static_cast<uint16_t>(Angle_ * map_len * 0.5f * numbers::inv_pi_v<float> + 0.5f) % map_len;
-                    PID_CurrentQ.SetTarget(target_iq + anticogging_map[index]);
-                } else {
-                    PID_CurrentQ.SetTarget(target_iq);
-                }
-                break;
-            case CtrlType::NoCtrl:
-                break;
-        }
-    }
-    PreviousAngle_ = Angle_;
+void QDrive::Ctrl(const float target_iq) {
+    pid_current_q.SetTarget(target_iq);
 }
 
 /*CCMRAM加速运行*/
@@ -554,25 +411,22 @@ void QDrive::loopCtrl() {
     UpdateCurrent(current_sensor.iu, current_sensor.iv, current_sensor.iw);
 
     /**2.读取编码器角度**/
-    Angle = encoder_direction ?
+    angle = encoder_direction ?
             wrap(zero_electric_angle + bldc_encoder.get_angle(), 0, 2 * numbers::pi_v<float>) :
             wrap(zero_electric_angle - bldc_encoder.get_angle(), 0, 2 * numbers::pi_v<float>);
-    ElectricalAngle = wrap(Angle * pole_pairs, 0, 2 * numbers::pi_v<float>);
+    electrical_angle = wrap(angle * pole_pairs, 0, 2 * numbers::pi_v<float>);
 
     /**3.计算转速**/
-    Speed = SpeedFilter(
-        wrap(Angle - PreviousAngle, -numbers::pi_v<float>, numbers::pi_v<float>) * CurrentCtrlFrequency
+    speed = speed_filter(
+        wrap(angle - previous_angle, -numbers::pi_v<float>, numbers::pi_v<float>) * ctrl_frequency
     );
-    PreviousAngle = Angle;
+    previous_angle = angle;
 
-    static float ud = 0;
-    static float uq = 0;
-    if (started || anticogging_calibrating) {
+    float ud = 0, uq = 0;
+    if (started) {
         /**4.电流闭环控制**/
-        ud = PID_CurrentD.calc(Id);
-        uq = PID_CurrentQ.calc(Iq);
-    } else {
-        ud = uq = 0;
+        ud = pid_current_d.calc(Id);
+        uq = pid_current_q.calc(Iq);
     }
-    SetPhaseVoltage(ud, uq, ElectricalAngle);
+    SetPhaseVoltage(ud, uq, electrical_angle);
 }
