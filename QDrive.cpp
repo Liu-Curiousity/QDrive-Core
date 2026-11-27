@@ -125,66 +125,29 @@ auto QDrive::calibrate() -> CalibrationStatus {
     constexpr float MAX_ABS_CURRENT = 1.5f;
     constexpr float TARGET_CURRENT_RATIO = 0.9f;
     float phase_resistance_u{0}, phase_resistance_v{0}, phase_resistance_w{0};
-    // W相测试
-    do {
+    const auto measure_phase = [&](const float &current, float &resistance, auto set_duty) {
         // 升压直到达到目标电流或达到最大占空比
         for (phase_duty = 0; phase_duty < MAX_DUTY &&
-                             current_sensor.iw < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO &&
-                             current_sensor.iw < MAX_ABS_CURRENT;) {
+                             current < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO &&
+                             current < MAX_ABS_CURRENT;) {
             phase_duty += 0.001f;
-            bldc_driver.set_duty(0, 0, phase_duty);
+            set_duty(phase_duty);
             QDRIVE_DELAY_MS(1);
         }
         // 测量相电阻
         for (int i = 0; i < SAMPLE_COUNT; ++i) {
-            phase_resistance_w += phase_duty * voltage / current_sensor.iw / 0.75f / SAMPLE_COUNT;
+            resistance += phase_duty * voltage / current / 0.75f / SAMPLE_COUNT;
             QDRIVE_DELAY_MS(1);
         }
-        if (abs(phase_resistance_w - FOC_PHASE_RESISTANCE) > 3) {
-            bldc_driver.set_duty(0, 0, 0);
-            return CalibrationStatus::DriverError; // 驱动器异常
-        }
-    } while (false);
-    // V相测试
-    do {
-        // 升压直到达到目标电流或达到最大占空比
-        for (phase_duty = 0; phase_duty < MAX_DUTY &&
-                             current_sensor.iv < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO &&
-                             current_sensor.iv < MAX_ABS_CURRENT;) {
-            phase_duty += 0.001f;
-            bldc_driver.set_duty(0, phase_duty, 0);
-            QDRIVE_DELAY_MS(1);
-        }
-        // 测量相电阻
-        for (int i = 0; i < SAMPLE_COUNT; ++i) {
-            phase_resistance_v += phase_duty * voltage / current_sensor.iv / 0.75f / SAMPLE_COUNT;
-            QDRIVE_DELAY_MS(1);
-        }
-        if (abs(phase_resistance_v - FOC_PHASE_RESISTANCE) > 3) {
-            bldc_driver.set_duty(0, 0, 0);
-            return CalibrationStatus::DriverError; // 驱动器异常
-        }
-    } while (false);
-    // U相测试
-    do {
-        // 升压直到达到目标电流或达到最大占空比
-        for (phase_duty = 0; phase_duty < MAX_DUTY &&
-                             current_sensor.iu < FOC_MAX_CURRENT * TARGET_CURRENT_RATIO &&
-                             current_sensor.iu < MAX_ABS_CURRENT;) {
-            phase_duty += 0.001f;
-            bldc_driver.set_duty(phase_duty, 0, 0);
-            QDRIVE_DELAY_MS(1);
-        }
-        // 测量相电阻
-        for (int i = 0; i < SAMPLE_COUNT; ++i) {
-            phase_resistance_u += phase_duty * voltage / current_sensor.iu / 0.75f / SAMPLE_COUNT;
-            QDRIVE_DELAY_MS(1);
-        }
-        if (abs(phase_resistance_u - FOC_PHASE_RESISTANCE) > 3) {
-            bldc_driver.set_duty(0, 0, 0);
-            return CalibrationStatus::DriverError; // 驱动器异常
-        }
-    } while (false);
+        if (abs(resistance - FOC_PHASE_RESISTANCE) > 3) return false;
+        return true;
+    };
+    if (!measure_phase(current_sensor.iw, phase_resistance_w, [&](float duty) { bldc_driver.set_duty(0, 0, duty); }) ||
+        !measure_phase(current_sensor.iv, phase_resistance_v, [&](float duty) { bldc_driver.set_duty(0, duty, 0); }) ||
+        !measure_phase(current_sensor.iu, phase_resistance_u, [&](float duty) { bldc_driver.set_duty(duty, 0, 0); })) {
+        bldc_driver.set_duty(0, 0, 0);
+        return CalibrationStatus::DriverError; // 驱动器异常
+    }
 
     // 检测：相电阻异常（开路 < 0.1Ω 或短路 > 100Ω）
     if (phase_resistance_u < 0.1f || phase_resistance_u > 100.0f ||
