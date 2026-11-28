@@ -88,6 +88,11 @@ public:
     QDrive(const QDrive&) = delete;
     QDrive& operator=(const QDrive&) = delete;
 
+    [[nodiscard]] bool is_initialized() const { return initialized; } // 是否初始化
+    [[nodiscard]] bool is_enabled() const { return enabled; }         // 是否使能
+    [[nodiscard]] bool is_started() const { return started; }         // 是否启动
+    [[nodiscard]] bool is_calibrated() const { return calibrated; }   // 是否校准
+
     [[nodiscard]] float get_speed() const { return speed; }     // 获取电机转速,单位rad/s
     [[nodiscard]] float get_angle() const { return angle; }     // 获取电机角度,单位rad
     [[nodiscard]] float get_current() const { return Iq; }      // 获取Q轴电流,单位A
@@ -120,11 +125,6 @@ public:
     // 初始化配置项
     const uint8_t pole_pairs{};      // 极对数
     const uint16_t ctrl_frequency{}; // 控制频率,单位Hz
-
-    bool initialized{false}; // 是否初始化
-    bool enabled{false};     // 是否使能
-    bool started{false};     // 是否启动
-    bool calibrated{false};  // 是否校准过
 
 protected:
     // 校准参数
@@ -169,6 +169,11 @@ private:
     float Ib{0}; // B轴电流,单位A
     float Iq{0}; // Q轴电流,单位A
     float Id{0}; // D轴电流,单位A
+
+    bool initialized{false}; // 是否初始化
+    bool enabled{false};     // 是否使能
+    bool started{false};     // 是否启动
+    bool calibrated{false};  // 是否校准过
 
     void update_current(float iu, float iv, float iw);
     void set_phase_voltage(float ud, float uq, float electrical_angle);
