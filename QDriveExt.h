@@ -98,6 +98,8 @@ protected:
     PID pid_speed; // 速度PID
     PID pid_angle; // 角度PID
 
+    float max_current{1.65};
+    float max_speed{100};
     static constexpr uint16_t map_len{2000}; // 齿槽转矩校准点数
     float *anticogging_map{};                // 齿槽转矩补偿表
     bool anticogging_calibrating{false};     // 齿槽转矩是否正在校准
@@ -110,9 +112,6 @@ private:
     float target_iq{0};
     float target_speed{0};
     float target_angle{0};
-
-    float max_current{1.65};
-    float max_speed{1000};
 
     const float angle_tolerance;
 

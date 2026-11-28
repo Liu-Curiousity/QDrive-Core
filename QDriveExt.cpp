@@ -97,35 +97,28 @@ void QDriveExt::load_ctrl(const float angle) {
         case CtrlType::LowSpeedCtrl:
             if (ctrl_type.type != pre_ctrl_type.type) {
                 // 当前控制模式不是低速控制时, 才设置角度
-                pid_angle.reset();           // 重置PID角度环
-                pid_angle.set_target(angle); // 使用当前角度为低速控制起始角度
+                pid_angle.reset();    // 重置PID角度环
+                target_angle = angle; // 使用当前角度为低速控制起始角度
             }
             break;
         case CtrlType::StepAngleCtrl:
             if (ctrl_type.type != pre_ctrl_type.type) {
                 pid_angle.reset(); // 重置PID角度环
-                pid_angle.set_target(angle + pre_ctrl_type.value);
+                target_angle = angle + pre_ctrl_type.value;
             } else {
-                pid_angle.set_target(pid_angle.target + pre_ctrl_type.value);
+                target_angle += pre_ctrl_type.value;
             }
             break;
         case CtrlType::AngleCtrl:
             if (ctrl_type.type != pre_ctrl_type.type) pid_angle.reset(); // 重置PID角度环
             // 使电机始终沿差值小于pi的方向转动
-            pid_angle.set_target(angle + wrap(pre_ctrl_type.value - angle, -numbers::pi_v<float>,
-                                              numbers::pi_v<float>));
+            target_angle = angle + wrap(pre_ctrl_type.value - angle);
             break;
         case CtrlType::SpeedCtrl:
             if (ctrl_type.type != pre_ctrl_type.type) pid_speed.reset(); // 重置PID速度环
-            if (pid_angle.output_limit_n && pid_angle.output_limit_p)
-                pre_ctrl_type.value = clamp(pre_ctrl_type.value, pid_angle.output_limit_n.value(),
-                                            pid_angle.output_limit_p.value()); // 限制最大速度
-            pid_speed.set_target(pre_ctrl_type.value);
+            target_speed = pre_ctrl_type.value;
             break;
         case CtrlType::CurrentCtrl:
-            if (pid_speed.output_limit_n && pid_speed.output_limit_p)
-                pre_ctrl_type.value = clamp(pre_ctrl_type.value, pid_speed.output_limit_n.value(),
-                                            pid_speed.output_limit_p.value()); // 限制最大电流
             target_iq = pre_ctrl_type.value;
             break;
         case CtrlType::NoCtrl:
@@ -137,40 +130,46 @@ void QDriveExt::load_ctrl(const float angle) {
 
 __attribute__((section(".ccmram_func")))
 void QDriveExt::Ctrl_ISR() {
-    static float PreviousAngle_ = get_angle();
-    static float Angle_ = get_angle();
+    static float pre_angle = get_angle();
+    static float angle = get_angle();
+    static float speed = get_speed();
     if (!is_enabled()) return;
     if (!is_calibrated()) return;
 
     /*应用控制命令*/
-    load_ctrl(Angle_);
-    Angle_ = get_angle();
+    load_ctrl(angle);
+    angle = get_angle();
+    speed = get_speed();
     if (is_started() || anticogging_calibrating) {
         switch (ctrl_type.type) {
             /**1.角度步进实现的低速控制**/
             case CtrlType::LowSpeedCtrl:
-                pid_angle.set_target(pid_angle.target + ctrl_type.value / ctrl_frequency);
+                target_angle += ctrl_type.value / ctrl_frequency;
             /**2.角度、角度步进控制**/
             case CtrlType::AngleCtrl:
             case CtrlType::StepAngleCtrl:
-                if (PreviousAngle_ - Angle_ > numbers::pi_v<float>) {
-                    pid_angle.target -= 2 * numbers::pi_v<float>;
-                } else if (PreviousAngle_ - Angle_ < -numbers::pi_v<float>) {
-                    pid_angle.target += 2 * numbers::pi_v<float>;
+                if (pre_angle - angle > numbers::pi_v<float>) {
+                    target_angle -= 2 * numbers::pi_v<float>;
+                } else if (pre_angle - angle < -numbers::pi_v<float>) {
+                    target_angle += 2 * numbers::pi_v<float>;
                 }
                 if ((ctrl_type.type != CtrlType::LowSpeedCtrl || ctrl_type.value == 0) && // 利用C/C++短路机制
-                    abs(pid_angle.target - Angle_) < angle_tolerance)
-                    pid_angle.target = Angle_;
-                pid_speed.set_target(pid_angle.calc(Angle_));
+                    abs(target_angle - angle) < angle_tolerance)
+                    target_angle = angle;
+                pid_angle.set_target(target_angle);
+                target_speed = pid_angle.calc(angle);
             /**3.速度控制**/
             case CtrlType::SpeedCtrl:
-                target_iq = pid_speed.calc(get_speed());
+                if (isfinite(max_speed)) target_speed = clamp(target_speed, -max_speed, max_speed);
+                pid_speed.set_target(target_speed);
+                target_iq = pid_speed.calc(speed);
             /**4.电流控制**/
             case CtrlType::CurrentCtrl:
+                if (isfinite(max_current)) target_iq = clamp(target_iq, -max_current, max_current);
                 /*齿槽转矩补偿*/
                 if (anticogging_enabled && anticogging_calibrated && anticogging_calibrating) {
                     const uint16_t index =
-                        static_cast<uint16_t>(Angle_ * map_len * 0.5f * numbers::inv_pi_v<float> + 0.5f) % map_len;
+                        static_cast<uint16_t>(angle * map_len * 0.5f * numbers::inv_pi_v<float> + 0.5f) % map_len;
                     QDrive::ctrl(target_iq + anticogging_map[index]);
                 } else {
                     QDrive::ctrl(target_iq);
@@ -180,5 +179,5 @@ void QDriveExt::Ctrl_ISR() {
                 break;
         }
     }
-    PreviousAngle_ = Angle_;
+    pre_angle = angle;
 }
