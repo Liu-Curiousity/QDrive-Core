@@ -41,6 +41,7 @@
 #define FOC_H
 
 #include <cstdint>
+#include <numbers>
 #include "BLDC_Driver.h"
 #include "CurrentSensor.h"
 #include "Encoder.h"
@@ -109,12 +110,12 @@ public:
      * @brief FOC控制设置函数
      * @param target_iq 目标电流
      */
-    void Ctrl(float target_iq);
+    void ctrl(float target_iq);
 
     /**
      * @brief FOC电流闭环控制中断服务函数
      */
-    void loopCtrl();
+    void loop_ctrl();
 
     /**
      * @brief 更新母线电压,用于调整控制回路增益
@@ -128,10 +129,13 @@ public:
 
 protected:
     // 校准参数
-    bool encoder_direction{true}; // true if the encoder is in the same direction as the motor(Uq)
-    float phase_resistance{NAN};  // 相电阻,单位Ω
-    float phase_inductance{NAN};  // 相电感,单位H
-    float zero_electric_angle{0}; // 电机零点电角度,单位rad
+    bool encoder_direction{true};    // true if the encoder is in the same direction as the motor(Uq)
+    float phase_resistance{NAN};     // 相电阻,单位Ω
+    float phase_inductance{NAN};     // 相电感,单位H
+    float zero_electric_angle{0};    // 电机零点电角度,单位rad
+    float iu_offset{0};              // U相电流偏置, 单位A
+    float iv_offset{0};              // V相电流偏置, 单位A
+    volatile bool calibrated{false}; // 是否校准过
 
     static float wrap(float value, float min = -std::numbers::pi_v<float>, float max = std::numbers::pi_v<float>);
 
@@ -152,7 +156,7 @@ private:
     float previous_angle{NAN}; // 上一轮电机角度,单位rad
     float electrical_angle{0}; // 当前电机电角度,单位rad
     float speed{0};            // 电机转速,单位rad/s
-    float voltage{1};          // 母线电压,单位V
+    volatile float voltage{1}; // 母线电压,单位V
 
     float Uu{0}; // U相电压
     float Uv{0}; // V相电压
@@ -170,10 +174,9 @@ private:
     float Iq{0}; // Q轴电流,单位A
     float Id{0}; // D轴电流,单位A
 
-    bool initialized{false}; // 是否初始化
-    bool enabled{false};     // 是否使能
-    bool started{false};     // 是否启动
-    bool calibrated{false};  // 是否校准过
+    bool initialized{false};      // 是否初始化
+    volatile bool enabled{false}; // 是否使能
+    volatile bool started{false}; // 是否启动
 
     void update_current(float iu, float iv, float iw);
     void set_phase_voltage(float ud, float uq, float electrical_angle);

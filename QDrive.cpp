@@ -60,6 +60,7 @@ void QDrive::init() {
     // 3.初始化电流传感器
     if (!current_sensor.initialized) {
         current_sensor.init();
+        current_sensor.set_offset(-iu_offset, -iv_offset, iu_offset + iv_offset);
     }
     // 4.完成初始化
     initialized = true;
@@ -353,13 +354,13 @@ void QDrive::update_voltage(const float new_voltage) {
     pid_current_d.set_gain(1 / voltage);
 }
 
-void QDrive::Ctrl(const float target_iq) {
+void QDrive::ctrl(const float target_iq) {
     pid_current_q.set_target(target_iq);
 }
 
 /*CCMRAM加速运行*/
 __attribute__((section(".ccmram_func")))
-void QDrive::loopCtrl() {
+void QDrive::loop_ctrl() {
     if (!enabled) return;    // 如果没有使能,则不能运行
     if (!calibrated) return; // 如果没有校准,则不能运行
 
