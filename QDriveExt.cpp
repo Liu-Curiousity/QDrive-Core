@@ -100,7 +100,7 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             ctrl_cmd.accel = param1;
             if (type_changed) {
                 pid_speed.reset(); // 重置PID速度环
-                planner.now = speed;
+                planner.reset(speed);
             }
             break;
         case CtrlType::LowSpeedCtrl:
@@ -109,9 +109,9 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             ctrl_cmd.accel = param1;
             if (type_changed) {
                 // 当前控制模式不是低速控制时, 才设置角度
-                pid_angle.reset();      // 重置PID角度环
+                pid_angle.reset(); // 重置PID角度环
+                planner.reset(speed);
                 ctrl_cmd.angle = angle; // 使用当前角度为低速控制起始角度
-                planner.now = speed;
             }
             break;
         case CtrlType::AngleCtrl:
@@ -120,7 +120,7 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             ctrl_cmd.accel = param2;
             if (type_changed) {
                 pid_angle.reset(); // 重置PID角度环
-                planner.now = angle;
+                planner.reset(angle);
             }
             break;
         case CtrlType::StepAngleCtrl:
@@ -129,7 +129,7 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             ctrl_cmd.accel = param2;
             if (type_changed) {
                 pid_angle.reset(); // 重置PID角度环
-                planner.now = angle;
+                planner.reset(angle);
                 ctrl_cmd.angle = angle + ctrl_cmd.step_angle;
             } else {
                 ctrl_cmd.angle += ctrl_cmd.step_angle;
@@ -154,30 +154,28 @@ void QDriveExt::ctrl_isr() {
 
     if (is_started() || anticogging_calibrating) {
         switch (ctrl_cmd.type) {
-            /**1.MIT模式**/
+            /**1.角度步进实现的低速控制**/
+            case CtrlType::LowSpeedCtrl:
+                ctrl_cmd.angle += planner(ctrl_cmd.low_speed, ctrl_cmd.accel) / ctrl_frequency;
+                ctrl_angle(ctrl_cmd.angle);
+                break;
+            /**2.角度步进控制**/
+            /**3.角度控制**/
+            case CtrlType::StepAngleCtrl:
+            case CtrlType::AngleCtrl:
+                ctrl_angle(planner(ctrl_cmd.angle, ctrl_cmd.speed, ctrl_cmd.accel));
+                break;
+            /**4.速度控制**/
+            case CtrlType::SpeedCtrl:
+                ctrl_speed(planner(ctrl_cmd.speed, ctrl_cmd.accel));
+                break;
+            /**5.MIT模式**/
             case CtrlType::MitCtrl:
                 ctrl_current(
                     (ctrl_cmd.angle - get_angle()) * ctrl_cmd.kp +
                     (ctrl_cmd.speed - get_speed()) * ctrl_cmd.kd +
                     ctrl_cmd.current
                 );
-                break;
-            /**2.角度步进实现的低速控制**/
-            case CtrlType::LowSpeedCtrl:
-                ctrl_cmd.angle += planner(ctrl_cmd.low_speed, ctrl_cmd.accel) / ctrl_frequency;
-                ctrl_angle(ctrl_cmd.angle);
-                break;
-            /**3.角度步进控制**/
-            case CtrlType::StepAngleCtrl:
-                ctrl_angle(planner(ctrl_cmd.angle, ctrl_cmd.speed, ctrl_cmd.accel));
-                break;
-            /**4.角度控制**/
-            case CtrlType::AngleCtrl:
-                ctrl_angle(planner(ctrl_cmd.angle, ctrl_cmd.speed, ctrl_cmd.accel));
-                break;
-            /**5.速度控制**/
-            case CtrlType::SpeedCtrl:
-                ctrl_speed(planner(ctrl_cmd.speed, ctrl_cmd.accel));
                 break;
             /**6.电流控制**/
             case CtrlType::CurrentCtrl:

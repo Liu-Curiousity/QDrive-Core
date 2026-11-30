@@ -23,20 +23,31 @@ public:
 
     float now{};
 
-    float operator()(const float target, const float speed = INFINITY, const float accel = INFINITY) {
+    void reset(const float value) {
+        if (!std::isfinite(value)) return;
+        now = value;
+        mid_speed = 0;
+    }
+
+    float operator()(const float target, float speed = INFINITY, float accel = INFINITY) {
+        if (!std::isfinite(target)) return now;
+        speed = std::isnan(speed) ? INFINITY : std::abs(speed);
+        accel = std::isnan(accel) ? INFINITY : std::abs(accel);
+        if (!std::isfinite(mid_speed)) mid_speed = 0;
         if (std::abs(target - now) < mid_speed * mid_speed / 2 / accel)
-            mid_speed = planer_1_ord(mid_speed, 0, accel);
+            mid_speed = plan(mid_speed, 0, accel);
         else
-            mid_speed = planer_1_ord(mid_speed, speed, accel);
-        return now = planer_1_ord(now, target, mid_speed);
+            mid_speed = plan(mid_speed, speed, accel);
+        return now = plan(now, target, mid_speed);
     }
 
 private:
     const float Ts; // time constant
     float mid_speed{};
 
-    [[nodiscard]] float planer_1_ord(const float current, const float target, const float speed = INFINITY) const {
-        const float delta = speed * Ts;
+    [[nodiscard]] float plan(const float current, const float target, const float speed = INFINITY) const {
+        if (std::isnan(target)) return current;
+        const float delta = (std::isnan(speed) ? INFINITY : std::abs(speed)) * Ts;
         if (std::abs(target - current) > delta)
             return current + (target > current ? delta : -delta);
         return target;
