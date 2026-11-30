@@ -224,7 +224,8 @@ void QDriveExt::ctrl_current(float target_current) {
 __attribute__((section(".ccmram_func")))
 void QDriveExt::angle_crossing(const bool direction) {
     const float delta = numbers::pi_v<float> * (direction ? -2 : 2);
-    ctrl_cmd.angle += delta;
     if (ctrl_cmd.type == CtrlType::StepAngleCtrl || ctrl_cmd.type == CtrlType::AngleCtrl)
         planner.now += delta;
+    if (ctrl_cmd.type == CtrlType::StepAngleCtrl || ctrl_cmd.type == CtrlType::AngleCtrl || ctrl_cmd.type == CtrlType::LowSpeedCtrl)
+        ctrl_cmd.angle += delta;
 }

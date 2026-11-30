@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include <algorithm>
+
 #include "QDrive.h"
 #include "main.h"
 
@@ -26,32 +28,31 @@ public:
     void reset(const float value) {
         if (!std::isfinite(value)) return;
         now = value;
-        mid_speed = 0;
+        now_speed = 0;
     }
 
     float operator()(const float target, float speed = INFINITY, float accel = INFINITY) {
         if (!std::isfinite(target)) return now;
         speed = std::isnan(speed) ? INFINITY : std::abs(speed);
         accel = std::isnan(accel) ? INFINITY : std::abs(accel);
-        if (!std::isfinite(mid_speed)) mid_speed = 0;
-        if (std::abs(target - now) < mid_speed * mid_speed / 2 / accel)
-            mid_speed = plan(mid_speed, 0, accel);
-        else
-            mid_speed = plan(mid_speed, speed, accel);
-        return now = plan(now, target, mid_speed);
+
+        const float distance = target - now;
+        if (std::isinf(accel)) {
+            now_speed = std::clamp(distance / Ts, -speed, speed);
+        } else if (accel > 0) {
+            const float delta = accel * Ts;
+            const float n = std::floor(0.5f + std::sqrt(0.25f + 2 * std::abs(distance) / (delta * Ts)));
+            const float target_speed = std::copysign(
+                std::min(speed, std::abs(distance) / (n * Ts) + (n - 1) * delta * 0.5f), distance
+            );
+            now_speed += std::clamp(target_speed - now_speed, -delta, delta);
+        }
+        return now += now_speed * Ts;
     }
 
 private:
     const float Ts; // time constant
-    float mid_speed{};
-
-    [[nodiscard]] float plan(const float current, const float target, const float speed = INFINITY) const {
-        if (std::isnan(target)) return current;
-        const float delta = (std::isnan(speed) ? INFINITY : std::abs(speed)) * Ts;
-        if (std::abs(target - current) > delta)
-            return current + (target > current ? delta : -delta);
-        return target;
-    }
+    float now_speed{};
 };
 
 class QDriveExt : public QDrive {
