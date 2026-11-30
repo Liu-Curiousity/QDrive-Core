@@ -134,7 +134,7 @@ auto QDrive::current_calibrate() -> CalibrationStatus {
 
     set_phase_voltage(0, 0, 0); // 设置电压为0
     current_sensor.set_offset(0, 0, 0);
-    float iu_offset = 0, iv_offset = 0;
+    iu_offset = 0, iv_offset = 0;
     QDRIVE_DELAY_MS(30);
     for (int i = 0; i < SAMPLE_COUNT; ++i) {
         // 读取电流值,200次平均
