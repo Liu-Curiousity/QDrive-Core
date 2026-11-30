@@ -17,28 +17,42 @@
 #include "QDrive.h"
 #include "main.h"
 
+class Planner {
+public:
+    explicit Planner(const float Ts) : Ts{Ts} {}
+
+    float now{};
+
+    float operator()(const float target, const float speed = INFINITY, const float accel = INFINITY) {
+        if (std::abs(target - now) < mid_speed * mid_speed / 2 / accel)
+            mid_speed = planer_1_ord(mid_speed, 0, accel);
+        else
+            mid_speed = planer_1_ord(mid_speed, speed, accel);
+        return now = planer_1_ord(now, target, mid_speed);
+    }
+
+private:
+    const float Ts; // time constant
+    float mid_speed{};
+
+    [[nodiscard]] float planer_1_ord(const float current, const float target, const float speed = INFINITY) const {
+        const float delta = speed * Ts;
+        if (std::abs(target - current) > delta)
+            return current + (target > current ? delta : -delta);
+        return target;
+    }
+};
+
 class QDriveExt : public QDrive {
 public:
-    enum ErrorCode : uint8_t {
-        NoError = 0b0000'0000,
-        CalibrationError = 0b0000'0001,
-        VoltageError = 0b0000'0010,
-        TimeoutError = 0b0000'0100,
-        TemperatureError = 0b0000'1000,
-    } error_code = NoError;
-
-    struct CtrlType {
-        enum Type {
-            CurrentCtrl = 0,
-            SpeedCtrl = 1,
-            AngleCtrl = 2,
-            StepAngleCtrl = 3,
-            LowSpeedCtrl = 4,
-            MitCtrl = 5,
-            NoCtrl = 0xFF,
-        } type = NoCtrl;
-
-        float value;
+    enum class CtrlType {
+        CurrentCtrl = 0,
+        SpeedCtrl = 1,
+        AngleCtrl = 2,
+        StepAngleCtrl = 3,
+        LowSpeedCtrl = 4,
+        MitCtrl = 5,
+        NoCtrl = 0xFF,
     };
 
     /**
@@ -64,15 +78,15 @@ public:
         QDrive(pole_pairs, current_ctrl_frequency, current_q_filter, current_d_filter, speed_filter,
                driver, encoder, current_sensor, pid_current_q, pid_current_d),
         ctrl_frequency(ctrl_frequency), pid_speed(pid_speed), pid_angle(pid_angle),
-        angle_tolerance(encoder.resolution * 0.5f) {
+        planner(1.0f / ctrl_frequency), angle_tolerance(encoder.resolution * 0.5f) {
         anticogging_map = new float[map_len]{};
     }
 
-    ~QDriveExt() {
+    ~QDriveExt() override {
         delete[] anticogging_map;
     }
 
-    [[nodiscard]] CtrlType::Type get_ctrl_type() const { return ctrl_type.type; } // 获取控制模式
+    [[nodiscard]] CtrlType get_ctrl_type() const { return ctrl_cmd.type; } // 获取控制模式
 
     bool stop();
     CalibrationStatus anticogging_calibrate();
@@ -80,14 +94,17 @@ public:
     /**
      * @brief QD4310控制设置函数
      * @param ctrl_type 控制类型
+     * @param value 控制量
      * @return 设置成功返回true,失败返回false
      */
-    void ctrl(CtrlType ctrl_type);
+    void ctrl(CtrlType ctrl_type, float value,
+              float param1 = INFINITY, float param2 = INFINITY,
+              float param3 = INFINITY, float param4 = INFINITY);
 
     /**
      * @brief FOC控制(速度环、角度环)中断服务函数
      */
-    void Ctrl_ISR();
+    void ctrl_isr();
 
     const uint16_t ctrl_frequency{}; // 控制频率,单位Hz
 
@@ -105,15 +122,17 @@ protected:
     bool anticogging_calibrating{false};     // 齿槽转矩是否正在校准
 
 private:
-    CtrlType ctrl_type{};     // 控制量
-    CtrlType pre_ctrl_type{}; // 控制量
+    struct CtrlCmd {
+        CtrlType type{CtrlType::NoCtrl};
+        float angle{}, step_angle{}, speed{}, low_speed{}, accel{}, current{}, kp{}, kd{};
+    } ctrl_cmd{}; // 控制量
 
-    // 运行中间变量
-    float target_iq{0};
-    float target_speed{0};
-    float target_angle{0};
+    Planner planner;
 
     const float angle_tolerance;
 
-    void load_ctrl(float angle);
+    void angle_crossing(bool direction) override;
+    void ctrl_current(float target_current);
+    void ctrl_speed(float target_speed);
+    void ctrl_angle(float target_angle);
 };

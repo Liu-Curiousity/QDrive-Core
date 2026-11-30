@@ -373,6 +373,8 @@ void QDrive::loop_ctrl() {
     /**2.计算转速**/
     if (!isfinite(previous_angle)) previous_angle = angle;
     speed = speed_filter(wrap(angle - previous_angle) * ctrl_frequency);
+    if (previous_angle - angle > numbers::pi_v<float>) angle_crossing(true);
+    else if (previous_angle - angle < -numbers::pi_v<float>) angle_crossing(false);
     previous_angle = angle;
 
     /**3.电流变换**/
