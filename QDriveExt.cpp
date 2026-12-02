@@ -1,23 +1,14 @@
 /**
- * @file        QD4310.cpp
- * @brief       QD4310电机控制库
+ * @file        QDriveExt.cpp
+ * @brief       QDriveExt扩展库
  * @details
  * @author      Liu-Curiousity (2675794963@qq.com)
- * @date        2026-11-25
- * @version     V1.4.1
+ * @date        2026-12-2
+ * @version     V1.0.0
  * @note
  * @warning
  * @par         历史版本:
- *		        V1.0.0创建于2025-12-28, 将FOC非核心功能剥离,使用QD4310类集FOC实现解耦
- *		        V1.0.1创建于2026-1-9, 添加更多错误判断
- *		        V1.0.2创建于2026-3-8, 优化储存函数接口、优化qd4310设置api
- *		        V1.1.0创建于2026-3-9, 添加UART波特率设置功能
- *		        V1.2.0创建于2026-3-29, restore移至QD4310类内
- *		        V1.2.1创建于2026-5-5, 调整PID参数存储位置
- *		        V1.3.0创建于2026-5-30, 优化初始化时从储存器读取参数的流程,添加清除校准数据的功能
- *		        V1.3.1修改于2026-6-14,适配PID重构,修复若干问题
- *		        V1.4.0修改于2026-7-2,添加错误检测
- *		        V1.4.1修改于2026-11-25,电压错误添加消抖，防止误报
+ *		        V1.0.0创建于2026-12-2, 实现基于电流环的其他控制逻辑
  * @copyright   (c) 2026 QDrive
  */
 
@@ -87,7 +78,9 @@ auto QDriveExt::anticogging_calibrate() -> CalibrationStatus {
     return CalibrationStatus::Success;
 }
 
-void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2, float param3, float param4) {
+void QDriveExt::ctrl(const CtrlType ctrl_type, const float value,
+                     const float param1, const float param2,
+                     const float param3, const float param4) {
     QDRIVE_IRQ_MUTEX mutex;
     const bool type_changed = ctrl_cmd.type != ctrl_type;
     update_feedback();
@@ -95,10 +88,12 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
     switch (ctrl_type) {
         case CtrlType::CurrentCtrl:
             ctrl_cmd.current = value;
+            if (!isnan(max_current)) ctrl_cmd.current = clamp(ctrl_cmd.current, -max_current, max_current); // 限幅
             break;
         case CtrlType::SpeedCtrl:
             ctrl_cmd.speed = value;
-            ctrl_cmd.accel = param1;
+            if (!isnan(max_speed)) ctrl_cmd.speed = clamp(ctrl_cmd.speed, -max_speed, max_speed); // 限幅
+            ctrl_cmd.accel = param1 != 0 ? param1 : INFINITY;
             if (type_changed) {
                 pid_speed.reset(); // 重置PID速度环
                 planner.reset(feedback.speed);
@@ -106,8 +101,8 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             break;
         case CtrlType::LowSpeedCtrl:
             ctrl_cmd.low_speed = value;
-            if (!isnan(max_speed)) ctrl_cmd.low_speed = clamp(ctrl_cmd.low_speed, -max_speed, max_speed);
-            ctrl_cmd.accel = param1;
+            ctrl_cmd.accel = param1 != 0 ? param1 : INFINITY;
+            if (!isnan(max_speed)) ctrl_cmd.low_speed = clamp(ctrl_cmd.low_speed, -max_speed, max_speed); // 限幅
             if (type_changed) {
                 // 当前控制模式不是低速控制时, 才设置角度
                 pid_angle.reset(); // 重置PID角度环
@@ -117,8 +112,9 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             break;
         case CtrlType::AngleCtrl:
             ctrl_cmd.angle = feedback.angle + wrap(value - feedback.angle);
-            ctrl_cmd.speed = param1;
-            ctrl_cmd.accel = param2;
+            ctrl_cmd.speed = param1 != 0 ? param1 : INFINITY;
+            ctrl_cmd.accel = param2 != 0 ? param2 : INFINITY;
+            if (!isnan(max_speed)) ctrl_cmd.speed = clamp(ctrl_cmd.speed, -max_speed, max_speed); // 限幅
             if (type_changed) {
                 pid_angle.reset(); // 重置PID角度环
                 planner.reset(feedback.angle);
@@ -126,8 +122,9 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             break;
         case CtrlType::StepAngleCtrl:
             ctrl_cmd.step_angle = value;
-            ctrl_cmd.speed = param1;
-            ctrl_cmd.accel = param2;
+            ctrl_cmd.speed = param1 != 0 ? param1 : INFINITY;
+            ctrl_cmd.accel = param2 != 0 ? param2 : INFINITY;
+            if (!isnan(max_speed)) ctrl_cmd.speed = clamp(ctrl_cmd.speed, -max_speed, max_speed); // 限幅
             if (type_changed) {
                 pid_angle.reset(); // 重置PID角度环
                 planner.reset(feedback.angle);
@@ -142,6 +139,7 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             ctrl_cmd.kp = param2;
             ctrl_cmd.kd = param3;
             ctrl_cmd.current = param4;
+            if (!isnan(max_speed)) ctrl_cmd.speed = clamp(ctrl_cmd.speed, -max_speed, max_speed); // 限幅
         default:
             break;
     }
@@ -180,8 +178,6 @@ void QDriveExt::ctrl_isr() {
             /**6.电流控制**/
             case CtrlType::CurrentCtrl:
                 ctrl_current(ctrl_cmd.current);
-                break;
-            case CtrlType::NoCtrl:
                 break;
         }
     }
@@ -239,6 +235,7 @@ bool QDriveExt::update_feedback() {
         planner.now += delta;
     if (ctrl_cmd.type == CtrlType::StepAngleCtrl || ctrl_cmd.type == CtrlType::AngleCtrl || ctrl_cmd.type ==
         CtrlType::LowSpeedCtrl)
+        // TODO:无法偏移IP控制器
         ctrl_cmd.angle += delta;
     return true;
 }

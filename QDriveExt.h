@@ -1,14 +1,14 @@
 /**
  * @file        QDriveExt.h
- * @brief       QD4310电机控制库
+ * @brief       QDriveExt扩展库
  * @details
  * @author      Liu-Curiousity (2675794963@qq.com)
- * @date        2026-11-25
- * @version     V1.4.1
+ * @date        2026-12-2
+ * @version     V1.0.0
  * @note
  * @warning
  * @par         历史版本:
- *		        V1.0.0创建于2025-12-28, 将FOC非核心功能剥离,使用QD4310类集FOC实现解耦
+ *		        V1.0.0创建于2026-12-2, 实现基于电流环的其他控制逻辑
  * @copyright   (c) 2026 QDrive
  */
 
@@ -64,7 +64,6 @@ public:
         StepAngleCtrl = 3,
         LowSpeedCtrl = 4,
         MitCtrl = 5,
-        NoCtrl = 0xFF,
     };
 
     /**
@@ -94,7 +93,7 @@ public:
         anticogging_map = new float[map_len]{};
     }
 
-    ~QDriveExt() override {
+    ~QDriveExt() {
         delete[] anticogging_map;
     }
 
@@ -109,9 +108,7 @@ public:
      * @param value 控制量
      * @return 设置成功返回true,失败返回false
      */
-    void ctrl(CtrlType ctrl_type, float value,
-              float param1 = INFINITY, float param2 = INFINITY,
-              float param3 = INFINITY, float param4 = INFINITY);
+    void ctrl(CtrlType ctrl_type, float value, float param1 = 0, float param2 = 0, float param3 = 0, float param4 = 0);
 
     /**
      * @brief FOC控制(速度环、角度环)中断服务函数
@@ -135,7 +132,7 @@ protected:
 
 private:
     struct CtrlCmd {
-        CtrlType type{CtrlType::NoCtrl};
+        CtrlType type{CtrlType::CurrentCtrl};
         float angle{}, step_angle{}, speed{}, low_speed{}, accel{}, current{}, kp{}, kd{};
     } ctrl_cmd{}; // 控制量
 

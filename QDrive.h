@@ -3,8 +3,8 @@
  * @brief       QDrive FOC驱动库
  * @details
  * @author      Liu-Curiousity (2675794963@qq.com)
- * @date        2026-11-26
- * @version     V5.4.1
+ * @date        2026-12-2
+ * @version     V6.0.0
  * @note        此库为中间层库,与硬件完全解耦
  * @warning
  * @par         历史版本:
@@ -34,6 +34,7 @@
  *		        V5.3.7修改于2026-8-29,切换模式复位PID
  *		        V5.4.0修改于2026-8-29,添加编码器自校准
  *		        V5.4.1修改于2026-11-26,修改速度单位为rad/s,细化校准条件
+ *		        V6.0.0修改于2026-12-2,抽离外围业务,仅保留电流环核心逻辑
  * @copyright   (c) 2026 QDrive
  */
 
@@ -53,8 +54,6 @@
  */
 class QDrive {
 public:
-    virtual ~QDrive() = default;
-
     enum class CalibrationStatus {
         Success = 0,
         Busy = 1,
