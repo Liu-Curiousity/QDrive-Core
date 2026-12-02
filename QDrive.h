@@ -185,7 +185,6 @@ private:
 
     float average_encoder_angle(int sample_count, int sample_delay = 0);
 
-    virtual void angle_crossing(bool direction) {}                      // 角度穿越
     CalibrationStatus current_calibrate();                              // 电流偏置校准
     CalibrationStatus resistance_calibrate(float& voltage_align);       // 相电阻测量
     CalibrationStatus encoder_direction_calibrate(float voltage_align); // 编码器方向校准

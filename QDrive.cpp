@@ -93,7 +93,6 @@ void QDrive::disable() {
     //2.关闭编码器
     if (bldc_encoder.enabled)
         bldc_encoder.disable();
-    previous_angle = NAN;
 }
 
 void QDrive::start() {
@@ -110,7 +109,6 @@ auto QDrive::calibrate() -> CalibrationStatus {
     if (!enabled) return CalibrationStatus::EnvironmentError; // 如果没有使能,则不能校准
     if (started) return CalibrationStatus::Busy;              // 如果已经启动,则不能校准
     calibrated = false;
-    previous_angle = NAN;
     float voltage_align{0};
 
     auto status = current_calibrate();
@@ -361,8 +359,11 @@ void QDrive::ctrl(const float target_iq) {
 /*CCMRAM加速运行*/
 __attribute__((section(".ccmram_func")))
 void QDrive::loop_ctrl() {
-    if (!enabled) return;    // 如果没有使能,则不能运行
-    if (!calibrated) return; // 如果没有校准,则不能运行
+    // 如果没有使能和校准,则不能运行
+    if (!enabled || !calibrated) {
+        previous_angle = NAN;
+        return;
+    }
 
     /**1.读取编码器角度**/
     angle = encoder_direction ?
@@ -373,8 +374,6 @@ void QDrive::loop_ctrl() {
     /**2.计算转速**/
     if (!isfinite(previous_angle)) previous_angle = angle;
     speed = speed_filter(wrap(angle - previous_angle) * ctrl_frequency);
-    if (previous_angle - angle > numbers::pi_v<float>) angle_crossing(true);
-    else if (previous_angle - angle < -numbers::pi_v<float>) angle_crossing(false);
     previous_angle = angle;
 
     /**3.电流变换**/

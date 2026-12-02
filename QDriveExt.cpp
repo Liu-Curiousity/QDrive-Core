@@ -30,6 +30,8 @@
 using namespace std;
 
 bool QDriveExt::stop() {
+    QDRIVE_IRQ_MUTEX mutex;
+    // TODO:disable无法调用子类stop()
     QDrive::stop();
     if (!is_started()) {
         pid_speed.reset();
@@ -86,10 +88,9 @@ auto QDriveExt::anticogging_calibrate() -> CalibrationStatus {
 }
 
 void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2, float param3, float param4) {
-    // TODO:ctrl_cmd仍有抢占风险
+    QDRIVE_IRQ_MUTEX mutex;
     const bool type_changed = ctrl_cmd.type != ctrl_type;
-    const float speed = get_speed();
-    const float angle = get_angle();
+    update_feedback();
 
     switch (ctrl_type) {
         case CtrlType::CurrentCtrl:
@@ -100,7 +101,7 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             ctrl_cmd.accel = param1;
             if (type_changed) {
                 pid_speed.reset(); // 重置PID速度环
-                planner.reset(speed);
+                planner.reset(feedback.speed);
             }
             break;
         case CtrlType::LowSpeedCtrl:
@@ -110,17 +111,17 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             if (type_changed) {
                 // 当前控制模式不是低速控制时, 才设置角度
                 pid_angle.reset(); // 重置PID角度环
-                planner.reset(speed);
-                ctrl_cmd.angle = angle; // 使用当前角度为低速控制起始角度
+                planner.reset(feedback.speed);
+                ctrl_cmd.angle = feedback.angle; // 使用当前角度为低速控制起始角度
             }
             break;
         case CtrlType::AngleCtrl:
-            ctrl_cmd.angle = angle + wrap(value - angle);
+            ctrl_cmd.angle = feedback.angle + wrap(value - feedback.angle);
             ctrl_cmd.speed = param1;
             ctrl_cmd.accel = param2;
             if (type_changed) {
                 pid_angle.reset(); // 重置PID角度环
-                planner.reset(angle);
+                planner.reset(feedback.angle);
             }
             break;
         case CtrlType::StepAngleCtrl:
@@ -129,8 +130,8 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
             ctrl_cmd.accel = param2;
             if (type_changed) {
                 pid_angle.reset(); // 重置PID角度环
-                planner.reset(angle);
-                ctrl_cmd.angle = angle + ctrl_cmd.step_angle;
+                planner.reset(feedback.angle);
+                ctrl_cmd.angle = feedback.angle + ctrl_cmd.step_angle;
             } else {
                 ctrl_cmd.angle += ctrl_cmd.step_angle;
             }
@@ -149,8 +150,7 @@ void QDriveExt::ctrl(CtrlType ctrl_type, float value, float param1, float param2
 
 __attribute__((section(".ccmram_func")))
 void QDriveExt::ctrl_isr() {
-    if (!is_enabled()) return;
-    if (!is_calibrated()) return;
+    if (!update_feedback()) return;
 
     if (is_started() || anticogging_calibrating) {
         switch (ctrl_cmd.type) {
@@ -172,8 +172,8 @@ void QDriveExt::ctrl_isr() {
             /**5.MIT模式**/
             case CtrlType::MitCtrl:
                 ctrl_current(
-                    (ctrl_cmd.angle - get_angle()) * ctrl_cmd.kp +
-                    (ctrl_cmd.speed - get_speed()) * ctrl_cmd.kd +
+                    wrap(ctrl_cmd.angle - feedback.angle) * ctrl_cmd.kp +
+                    (ctrl_cmd.speed - feedback.speed) * ctrl_cmd.kd +
                     ctrl_cmd.current
                 );
                 break;
@@ -190,12 +190,11 @@ void QDriveExt::ctrl_isr() {
 // 控制角度
 __attribute__((section(".ccmram_func")))
 void QDriveExt::ctrl_angle(float target_angle) {
-    const float angle = get_angle();
     // 最小分辨率自动吸附
-    if (abs(target_angle - angle) < angle_tolerance)
-        target_angle = angle;
+    if (abs(target_angle - feedback.angle) < angle_tolerance)
+        target_angle = feedback.angle;
     pid_angle.set_target(target_angle);
-    ctrl_speed(pid_angle.calc(angle));
+    ctrl_speed(pid_angle.calc(feedback.angle));
 }
 
 // 控制速度
@@ -204,7 +203,7 @@ void QDriveExt::ctrl_speed(float target_speed) {
     /*限幅*/
     if (!isnan(max_speed)) target_speed = clamp(target_speed, -max_speed, max_speed);
     pid_speed.set_target(target_speed);
-    ctrl_current(pid_speed.calc(get_speed()));
+    ctrl_current(pid_speed.calc(feedback.speed));
 }
 
 // 控制电流
@@ -215,17 +214,31 @@ void QDriveExt::ctrl_current(float target_current) {
     /*齿槽转矩补偿*/
     if (anticogging_enabled && anticogging_calibrated && anticogging_calibrating) {
         const uint16_t index =
-            static_cast<uint16_t>(get_angle() * map_len * 0.5f * numbers::inv_pi_v<float> + 0.5f) % map_len;
+            static_cast<uint16_t>(feedback.angle * map_len * 0.5f * numbers::inv_pi_v<float> + 0.5f) % map_len;
         target_current += anticogging_map[index];
     }
     QDrive::ctrl(target_current);
 }
 
 __attribute__((section(".ccmram_func")))
-void QDriveExt::angle_crossing(const bool direction) {
-    const float delta = numbers::pi_v<float> * (direction ? -2 : 2);
+bool QDriveExt::update_feedback() {
+    QDRIVE_IRQ_MUTEX mutex;
+    if (!is_enabled() || !is_calibrated()) {
+        feedback.pre_angle = NAN;
+        return false;
+    }
+    feedback.angle = get_angle();
+    feedback.speed = get_speed();
+    const float difference = feedback.pre_angle - feedback.angle;
+    feedback.pre_angle = feedback.angle;
+    float delta;
+    if (difference > numbers::pi_v<float>) delta = -2 * numbers::pi_v<float>;
+    else if (difference < -numbers::pi_v<float>) delta = 2 * numbers::pi_v<float>;
+    else return true;
     if (ctrl_cmd.type == CtrlType::StepAngleCtrl || ctrl_cmd.type == CtrlType::AngleCtrl)
         planner.now += delta;
-    if (ctrl_cmd.type == CtrlType::StepAngleCtrl || ctrl_cmd.type == CtrlType::AngleCtrl || ctrl_cmd.type == CtrlType::LowSpeedCtrl)
+    if (ctrl_cmd.type == CtrlType::StepAngleCtrl || ctrl_cmd.type == CtrlType::AngleCtrl || ctrl_cmd.type ==
+        CtrlType::LowSpeedCtrl)
         ctrl_cmd.angle += delta;
+    return true;
 }

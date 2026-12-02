@@ -139,11 +139,18 @@ private:
         float angle{}, step_angle{}, speed{}, low_speed{}, accel{}, current{}, kp{}, kd{};
     } ctrl_cmd{}; // 控制量
 
+    // 反馈快照
+    struct {
+        float angle{};
+        float speed{};
+        float pre_angle{NAN};
+    } feedback{};
+
     Planner planner;
 
     const float angle_tolerance;
 
-    void angle_crossing(bool direction) override;
+    bool update_feedback();
     void ctrl_current(float target_current);
     void ctrl_speed(float target_speed);
     void ctrl_angle(float target_angle);
