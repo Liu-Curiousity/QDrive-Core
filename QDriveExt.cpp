@@ -233,8 +233,8 @@ bool QDriveExt::update_feedback() {
     else return true;
     if (ctrl_cmd.type == CtrlType::StepAngleCtrl || ctrl_cmd.type == CtrlType::AngleCtrl)
         planner.now += delta;
-    if (ctrl_cmd.type == CtrlType::StepAngleCtrl || ctrl_cmd.type == CtrlType::AngleCtrl || ctrl_cmd.type ==
-        CtrlType::LowSpeedCtrl)
+    if (ctrl_cmd.type == CtrlType::StepAngleCtrl || ctrl_cmd.type == CtrlType::AngleCtrl ||
+        ctrl_cmd.type == CtrlType::LowSpeedCtrl || ctrl_cmd.type == CtrlType::MitCtrl)
         // TODO:无法偏移IP控制器
         ctrl_cmd.angle += delta;
     return true;
