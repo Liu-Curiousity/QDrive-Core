@@ -61,7 +61,7 @@ void QDrive::init() {
     // 3.初始化电流传感器
     if (!current_sensor.initialized) {
         current_sensor.init();
-        current_sensor.set_offset(-iu_offset, -iv_offset, iu_offset + iv_offset);
+        current_sensor.set_offset(-iu_offset, -iv_offset, -iw_offset);
     }
     // 4.完成初始化
     initialized = true;
@@ -133,7 +133,7 @@ auto QDrive::current_calibrate() -> CalibrationStatus {
 
     set_phase_voltage(0, 0, 0); // 设置电压为0
     current_sensor.set_offset(0, 0, 0);
-    iu_offset = 0, iv_offset = 0;
+    iu_offset = 0, iv_offset = 0, iw_offset = 0;
     QDRIVE_DELAY_MS(30);
     for (int i = 0; i < SAMPLE_COUNT; ++i) {
         // 读取电流值,200次平均
@@ -141,11 +141,12 @@ auto QDrive::current_calibrate() -> CalibrationStatus {
         iv_offset += current_sensor.iv / SAMPLE_COUNT;
         QDRIVE_DELAY_MS(1);
     }
+    iw_offset = -iu_offset - iv_offset;
     bldc_driver.set_duty(0, 0, 0);
 
     if (abs(iu_offset) > MAX_OFFSET_CURRENT || abs(iv_offset) > MAX_OFFSET_CURRENT)
         return CalibrationStatus::CurrentSensorError;
-    current_sensor.set_offset(-iu_offset, -iv_offset, iu_offset + iv_offset);
+    current_sensor.set_offset(-iu_offset, -iv_offset, -iw_offset);
     return CalibrationStatus::Success;
 }
 

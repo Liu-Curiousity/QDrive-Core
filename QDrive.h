@@ -136,7 +136,10 @@ protected:
     float zero_electric_angle{0};    // 电机零点电角度,单位rad
     float iu_offset{0};              // U相电流偏置, 单位A
     float iv_offset{0};              // V相电流偏置, 单位A
+    float iw_offset{0};              // W相电流偏置, 单位A
     volatile bool calibrated{false}; // 是否校准过
+
+    float voltage{1}; // 母线电压,单位V
 
     static float wrap(float value, float min = -std::numbers::pi_v<float>, float max = std::numbers::pi_v<float>);
 
@@ -157,7 +160,6 @@ private:
     float previous_angle{NAN}; // 上一轮电机角度,单位rad
     float electrical_angle{0}; // 当前电机电角度,单位rad
     float speed{0};            // 电机转速,单位rad/s
-    volatile float voltage{1}; // 母线电压,单位V
 
     float Uu{0}; // U相电压
     float Uv{0}; // V相电压
