@@ -199,7 +199,7 @@ void QDriveExt::ctrl_speed(float target_speed) {
     /*限幅*/
     if (!isnan(max_speed)) target_speed = clamp(target_speed, -max_speed, max_speed);
     pid_speed.set_target(target_speed);
-    ctrl_current(pid_speed.calc(feedback.speed));
+    ctrl_current(pid_speed.calc(feedback.speed) / FOC_TORQUE_CONSTANT);
 }
 
 // 控制电流
