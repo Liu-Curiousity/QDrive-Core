@@ -69,10 +69,18 @@ public:
      * @param dampingRatio Damping ratio, default 0.707
      */
     LowPassFilter_2_Order(const float Ts, const float Fc, const float dampingRatio = 0.707) :
-        Ts(Ts), Fc(Fc), Wc(2 / Ts * tan(numbers::pi_v<float> * Fc * Ts)),
-        b0(Wc * Wc * Ts * Ts), b1(2 * b0), b2(b0),
-        a0(4 + 4 * dampingRatio * Wc * Ts + b0),
-        a1(-8 + 2 * b0), a2(4 - 4 * dampingRatio * Wc * Ts + b0) {}
+        Ts(Ts), dampingRatio(dampingRatio) { setFc(Fc); }
+
+    void setFc(const float Fc) {
+        this->Fc = Fc;
+        Wc = 2 / Ts * tan(numbers::pi_v<float> * Fc * Ts);
+        b0 = Wc * Wc * Ts * Ts;
+        b1 = 2 * b0;
+        b2 = b0;
+        a0 = 4 + 4 * dampingRatio * Wc * Ts + b0;
+        a1 = -8 + 2 * b0;
+        a2 = 4 - 4 * dampingRatio * Wc * Ts + b0;
+    }
 
     float getFc() override { return Fc; }
     float getTs() override { return Ts; }
@@ -90,15 +98,16 @@ public:
 
 private:
     const float Ts{0}; // Low pass filter time constant, unit s
-    const float Fc{0}; // Low pass filter cut-off frequency, unit Hz
-    const float Wc{0};
+    const float dampingRatio;
+    float Fc{0}; // Low pass filter cut-off frequency, unit Hz
+    float Wc{0};
 
-    const float b0{0};
-    const float b1{0};
-    const float b2{0};
-    const float a0{0};
-    const float a1{0};
-    const float a2{0};
+    float b0{0};
+    float b1{0};
+    float b2{0};
+    float a0{0};
+    float a1{0};
+    float a2{0};
 
     float xin[3]{};
     float yout[3]{};
@@ -173,6 +182,7 @@ public:
     KalmanFilter_1_Order(const float Q, const float R) : Q(Q), R(R) {}
 
     float getTs() override { return 0; }
+
     float operator()(const float value) override {
         P = P + Q;
         k = P / (P + R);
@@ -204,6 +214,7 @@ public:
     ~MovingAverageFilter() override { delete[] values; }
 
     float getTs() override { return 0; }
+
     float operator()(const float value) override {
         sum -= values[index];
         values[index] = value;
