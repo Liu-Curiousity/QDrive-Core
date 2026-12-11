@@ -308,7 +308,7 @@ void QDrive::update_current(const float iu, const float iv, const float iw) {
  * @param uq 切向力矩,必须在0~1之间!
  * @param electrical_angle 电机电角度,单位弧度
  */
-__attribute__((section(".ccmram_func")))
+__attribute__((section(".ccmram_func"), noclone))
 void QDrive::set_phase_voltage(float ud, float uq, const float electrical_angle) {
     if (const float u_join_2 = ud * ud + uq * uq; u_join_2 > 1.0f) {
         const float scale = 1.0f / sqrt(u_join_2);
@@ -368,9 +368,9 @@ void QDrive::loop_ctrl() {
     }
 
     /**1.读取编码器角度**/
-    angle = encoder_direction ?
-            wrap(zero_electric_angle + bldc_encoder.get_angle()) :
-            wrap(zero_electric_angle - bldc_encoder.get_angle());
+    angle = wrap(encoder_direction ?
+                 zero_electric_angle + bldc_encoder.get_angle() :
+                 zero_electric_angle - bldc_encoder.get_angle());
     electrical_angle = wrap(angle * pole_pairs);
 
     /**2.计算转速**/
