@@ -77,17 +77,16 @@ public:
      * @param driver BLDC驱动
      * @param encoder 编码器驱动
      * @param current_sensor 电流传感器
-     * @param pid_current_q Q轴电流PID
-     * @param pid_current_d D轴电流PID
+     * @param current_bandwidth 电流环带宽,单位Hz
      * @param pid_speed 速度PID
      * @param pid_angle 角度PID
      */
     QDriveExt(const uint8_t pole_pairs, const uint16_t ctrl_frequency, const uint16_t current_ctrl_frequency,
               Filter& current_q_filter, Filter& current_d_filter, Filter& speed_filter,
               BLDC_Driver& driver, Encoder& encoder, CurrentSensor& current_sensor,
-              const PID& pid_current_q, const PID& pid_current_d, const PID& pid_speed, const PID& pid_angle) :
+              const float current_bandwidth, const PID& pid_speed, const PID& pid_angle) :
         QDrive(pole_pairs, current_ctrl_frequency, current_q_filter, current_d_filter, speed_filter,
-               driver, encoder, current_sensor, pid_current_q, pid_current_d),
+               driver, encoder, current_sensor, current_bandwidth),
         ctrl_frequency(ctrl_frequency), pid_speed(pid_speed), pid_angle(pid_angle),
         planner(1.0f / ctrl_frequency), angle_tolerance(encoder.resolution * 0.5f) {
         anticogging_map = new float[map_len]{};

@@ -3,8 +3,8 @@
  * @brief       QDrive FOC驱动库
  * @details
  * @author      Liu-Curiousity (2675794963@qq.com)
- * @date        2026-12-2
- * @version     V6.0.0
+ * @date        2026-12-21
+ * @version     V6.1.0
  * @note        此库为中间层库,与硬件完全解耦
  * @warning
  * @par         历史版本:
@@ -12,8 +12,8 @@
  *		        v2.0.0修改于2024-7-10,添加d轴电流PID控制
  *		        V3.0.0修改于2025-4-12,中间漏了好多版本
  *		        V4.0.0修改于2025-5-4,添加CurrentSensor类,后将续从current_sensor中获取电流
- *		        V4.1.0修改于2025-5-5,重命名PolePairs为pole_pairs,添加电流偏置校准和相电阻测量,并在电角度校准时自动调整硬拖电压
- *		        V4.1.1修改于2025-5-6,校准相电流偏置前等待30ms,修复测量相电阻时忘记应用电流偏置校准导致相电阻测量误差的问题
+ *		        V4.1.0修改于2025-5-5,重命名PolePairs为pole_pairs,添加电流偏置校准和线电阻测量,并在电角度校准时自动调整硬拖电压
+ *		        V4.1.1修改于2025-5-6,校准相电流偏置前等待30ms,修复测量线电阻时忘记应用电流偏置校准导致线电阻测量误差的问题
  *		        V4.1.2修改于2025-5-6,优化操作逻辑,开始校准前清除已校准标志
  *		        V4.1.3修改于2025-5-6,更改校准函数名
  *		        V5.0.0修改于2025-6-26,调整initialize,enable,start三层实现逻辑细节
@@ -35,6 +35,7 @@
  *		        V5.4.0修改于2026-8-29,添加编码器自校准
  *		        V5.4.1修改于2026-11-26,修改速度单位为rad/s,细化校准条件
  *		        V6.0.0修改于2026-12-2,抽离外围业务,仅保留电流环核心逻辑
+ *		        V6.1.0修改于2026-12-21,电流环pid参数自整定
  * @copyright   (c) 2026 QDrive
  */
 
@@ -45,6 +46,34 @@
 #include "QDrive_cfg.h"
 
 using namespace std;
+
+namespace {
+    constexpr float MODULATION_LIMIT = 0.985f;
+}
+
+QDrive::QDrive(const uint8_t pole_pairs, const uint16_t ctrl_frequency,
+               Filter& current_q_filter, Filter& current_d_filter, Filter& speed_filter,
+               BLDC_Driver& driver, Encoder& encoder, CurrentSensor& current_sensor,
+               const float current_bandwidth) :
+    pole_pairs(pole_pairs), ctrl_frequency(ctrl_frequency),
+    pid_current_q(PID::delta_type, 0, 0, 0, 1.0f / ctrl_frequency, INFINITY, -INFINITY, 1.0f, -1.0f),
+    pid_current_d(pid_current_q),
+    bldc_driver(driver), bldc_encoder(encoder), current_sensor(current_sensor),
+    current_q_filter(current_q_filter), current_d_filter(current_d_filter), speed_filter(speed_filter) {
+    set_current_bandwidth(current_bandwidth);
+}
+
+void QDrive::set_current_bandwidth(const float bandwidth) {
+    constexpr float PHASE_INDUCTANCE = FOC_LINE_INDUCTANCE * 0.5e-3f; // mH 转 H
+    constexpr float PHASE_RESISTANCE = FOC_LINE_RESISTANCE * 0.5f;
+    const float omega = 2.0f * numbers::pi_v<float> * bandwidth;
+    const float kp = omega * PHASE_INDUCTANCE;
+    const float ki = omega * PHASE_RESISTANCE;
+
+    current_bandwidth = bandwidth;
+    pid_current_q.kp = pid_current_d.kp = kp;
+    pid_current_q.ki = pid_current_d.ki = ki;
+}
 
 float QDrive::wrap(float value, const float min, const float max) {
     value = std::fmod(value - min, max - min);
@@ -168,22 +197,21 @@ auto QDrive::resistance_calibrate(float& voltage_align) -> CalibrationStatus {
             bldc_driver.set_duty(duty[0], duty[1], duty[2]);
             QDRIVE_DELAY_MS(1);
         }
-        // 测量相电阻
+        // 单相加压、另两相并联回流，等效电阻为线电阻的 3/4
         float current_sum = 0;
         for (int i = 0; i < SAMPLE_COUNT; ++i) {
             current_sum += *currents[phase];
             QDRIVE_DELAY_MS(1);
         }
         const float resistance = phase_duty * voltage * SAMPLE_COUNT / (current_sum * 0.75f);
-        // 检测：相电阻异常(开路 < 0.1Ω 或短路 > 100Ω), 或与理论值相差过大
-        if (!(resistance >= 0.1f && resistance <= 100.0f && abs(resistance - FOC_PHASE_RESISTANCE) <= 3)) {
+        // 检测：线电阻异常(短路 < 0.1Ω 或开路 > 100Ω), 或与理论值相差过大
+        if (!(resistance >= 0.1f && resistance <= 100.0f && abs(resistance - FOC_LINE_RESISTANCE) <= 3)) {
             bldc_driver.set_duty(0, 0, 0);
             return CalibrationStatus::DriverError; // 电机接线异常
         }
         resistance_sum += resistance;
     }
     bldc_driver.set_duty(0, 0, 0);
-    phase_resistance = resistance_sum / 3;
     voltage_align = clamp(phase_duty / 0.75f, -1.0f, 1.0f);
     return CalibrationStatus::Success;
 }
@@ -319,8 +347,8 @@ void QDrive::set_phase_voltage(float ud, float uq, const float electrical_angle)
     // 表现为某一相Ux=0时候(堵转测试),电流采样值偶尔出现尖峰,电机异常抽搐
 
     /**1.保存电压值**/
-    Ud = ud * 0.985f;
-    Uq = uq * 0.985f;
+    Ud = ud * MODULATION_LIMIT;
+    Uq = uq * MODULATION_LIMIT;
 
     /**2.帕克逆变换**/
     const float cos_angle = cosf(electrical_angle);
@@ -350,8 +378,10 @@ void QDrive::set_phase_voltage(float ud, float uq, const float electrical_angle)
 void QDrive::update_voltage(const float new_voltage) {
     if (!std::isfinite(new_voltage) || new_voltage <= 0) return;
     voltage = new_voltage;
-    pid_current_q.set_gain(1 / voltage);
-    pid_current_d.set_gain(1 / voltage);
+    // SVPWM 满调制对应的相电压幅值为母线电压的 MODULATION_LIMIT / √3。
+    const float gain = (numbers::sqrt3_v<float> / MODULATION_LIMIT) / voltage;
+    pid_current_q.set_gain(gain);
+    pid_current_d.set_gain(gain);
 }
 
 void QDrive::ctrl(const float target_iq) {

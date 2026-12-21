@@ -3,8 +3,8 @@
  * @brief       QDrive FOC驱动库
  * @details
  * @author      Liu-Curiousity (2675794963@qq.com)
- * @date        2026-12-2
- * @version     V6.0.0
+ * @date        2026-12-21
+ * @version     V6.1.0
  * @note        此库为中间层库,与硬件完全解耦
  * @warning
  * @par         历史版本:
@@ -12,8 +12,8 @@
  *		        v2.0.0修改于2024-7-10,添加d轴电流PID控制
  *		        V3.0.0修改于2025-4-12,中间漏了好多版本
  *		        V4.0.0修改于2025-5-4,添加CurrentSensor类,后将续从current_sensor中获取电流
- *		        V4.1.0修改于2025-5-5,重命名PolePairs为pole_pairs,添加电流偏置校准和相电阻测量,并在电角度校准时自动调整硬拖电压
- *		        V4.1.1修改于2025-5-6,校准相电流偏置前等待30ms,修复测量相电阻时忘记应用电流偏置校准导致相电阻测量误差的问题
+ *		        V4.1.0修改于2025-5-5,重命名PolePairs为pole_pairs,添加电流偏置校准和线电阻测量,并在电角度校准时自动调整硬拖电压
+ *		        V4.1.1修改于2025-5-6,校准相电流偏置前等待30ms,修复测量线电阻时忘记应用电流偏置校准导致线电阻测量误差的问题
  *		        V4.1.2修改于2025-5-6,优化操作逻辑,开始校准前清除已校准标志
  *		        V4.1.3修改于2025-5-6,更改校准函数名
  *		        V5.0.0修改于2025-6-26,调整initialize,enable,start三层实现逻辑细节
@@ -35,6 +35,7 @@
  *		        V5.4.0修改于2026-8-29,添加编码器自校准
  *		        V5.4.1修改于2026-11-26,修改速度单位为rad/s,细化校准条件
  *		        V6.0.0修改于2026-12-2,抽离外围业务,仅保留电流环核心逻辑
+ *		        V6.1.0修改于2026-12-21,电流环pid参数自整定
  * @copyright   (c) 2026 QDrive
  */
 
@@ -75,17 +76,12 @@ public:
      * @param driver BLDC驱动
      * @param encoder 编码器驱动
      * @param current_sensor 电流传感器
-     * @param pid_current_q Q轴电流PID
-     * @param pid_current_d D轴电流PID
+     * @param current_bandwidth 电流环带宽,单位Hz
      */
-    QDrive(const uint8_t pole_pairs, const uint16_t ctrl_frequency,
+    QDrive(uint8_t pole_pairs, uint16_t ctrl_frequency,
            Filter& current_q_filter, Filter& current_d_filter, Filter& speed_filter,
            BLDC_Driver& driver, Encoder& encoder, CurrentSensor& current_sensor,
-           const PID& pid_current_q, const PID& pid_current_d) :
-        pole_pairs(pole_pairs), ctrl_frequency(ctrl_frequency),
-        pid_current_q(pid_current_q), pid_current_d(pid_current_d),
-        bldc_driver(driver), bldc_encoder(encoder), current_sensor(current_sensor),
-        current_q_filter(current_q_filter), current_d_filter(current_d_filter), speed_filter(speed_filter) {}
+           float current_bandwidth);
 
     QDrive(const QDrive&) = delete;
     QDrive& operator=(const QDrive&) = delete;
@@ -131,15 +127,18 @@ public:
 protected:
     // 校准参数
     bool encoder_direction{true};    // true if the encoder is in the same direction as the motor(Uq)
-    float phase_resistance{NAN};     // 相电阻,单位Ω
-    float phase_inductance{NAN};     // 相电感,单位H
+    float line_resistance{NAN};      // 线电阻,单位Ω
+    float line_inductance{NAN};      // 线电感,单位mH
     float zero_electric_angle{0};    // 电机零点电角度,单位rad
     float iu_offset{0};              // U相电流偏置, 单位A
     float iv_offset{0};              // V相电流偏置, 单位A
     float iw_offset{0};              // W相电流偏置, 单位A
     volatile bool calibrated{false}; // 是否校准过
 
-    float voltage{1}; // 母线电压,单位V
+    float voltage{1};        // 母线电压,单位V
+    float current_bandwidth; // 电流环带宽,单位Hz
+
+    void set_current_bandwidth(float bandwidth);
 
     static float wrap(float value, float min = -std::numbers::pi_v<float>, float max = std::numbers::pi_v<float>);
 
@@ -187,7 +186,7 @@ private:
     float average_encoder_angle(int sample_count, int sample_delay = 0);
 
     CalibrationStatus current_calibrate();                              // 电流偏置校准
-    CalibrationStatus resistance_calibrate(float& voltage_align);       // 相电阻测量
+    CalibrationStatus resistance_calibrate(float& voltage_align);       // 线电阻测量
     CalibrationStatus encoder_direction_calibrate(float voltage_align); // 编码器方向校准
     CalibrationStatus electric_angle_calibrate(float voltage_align);    // 电角度零点校准
     CalibrationStatus encoder_calibrate(float voltage_align);           // 编码器自校准

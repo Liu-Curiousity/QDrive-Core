@@ -9,7 +9,7 @@
 - voltage(): 获取母线电压,单位V
 
 
-- calibrate(): 全部校准,依次执行电流偏置、相电阻、编码器方向、电角度零点、编码器自校准
+- calibrate(): 全部校准,依次执行电流偏置、线电阻、编码器方向、电角度零点、编码器自校准
 - anticogging_calibrate(): 校准反齿轮效应
 
 
@@ -42,7 +42,7 @@
     - 配置控制频率: CtrlFrequency, CurrentCtrlFrequency
     - 配置滤波器: CurrentFilter,SpeedFilter
     - 配置硬件接口: BLDC驱动,编码器,储存器,电流传感器
-    - 配置PID参数: CurrentPID, SpeedPID, PositionPID
+    - 配置电流环带宽（Hz）、速度环和位置环 PID 参数
 2. 调用init()函数进行初始化
     - 完成init()初始化后,FOC其他函数才能正常使用
 3. 调用enable()函数使能FOC控制
